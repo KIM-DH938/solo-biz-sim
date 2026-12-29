@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SoloBizSim Balance Config",
+  "type": "object",
+  "required": [
+    "history_window", "rolling_window_weeks", "forecast_weeks", "max_events_per_week",
+    "demand", "reputation", "competition", "ads", "awareness", "quality",
+    "returns", "cs", "ops", "automation", "b2b", "modifiers"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "history_window": { "type": "integer", "minimum": 4 },
+    "rolling_window_weeks": { "type": "integer", "minimum": 1 },
+    "forecast_weeks": { "type": "integer", "minimum": 1 },
+    "max_events_per_week": { "type": "integer", "minimum": 0 },
+    "demand": {
+      "type": "object",
+      "required": ["base_weekly", "elasticity", "price_ratio_min", "price_ratio_max", "noise_sigma", "seasonality"],
+      "additionalProperties": false,
+      "properties": {
+        "base_weekly": { "type": "number", "minimum": 0 },
+        "elasticity": { "type": "number", "minimum": 0 },
+        "price_ratio_min": { "type": "number", "exclusiveMinimum": 0 },
+        "price_ratio_max": { "type": "number", "exclusiveMinimum": 0 },
+        "noise_sigma": { "type": "number", "minimum": 0 },
+        "seasonality": {
+          "oneOf": [
+            { "type": "string", "enum": ["flat"] },
+            { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 1 }
+          ]
+        }
+      }
+    },
+    "reputation": {
+      "type": "object",
+      "required": [
+        "rating_min", "rating_max", "rating_pivot", "k_rating", "trust_min", "trust_reviews",
+        "review_rate", "base_review_score", "k_defect", "k_cs",
+        "k_cs_carry", "max_cs_carry_penalty", "rating_memory", "prior_weight"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rating_min": { "type": "number", "minimum": 0 },
+        "rating_max": { "type": "number", "minimum": 1 },
+        "rating_pivot": { "type": "number" },
+        "k_rating": { "type": "number", "minimum": 0 },
+        "trust_min": { "type": "number", "minimum": 0, "maximum": 1 },
+        "trust_reviews": { "type": "number", "exclusiveMinimum": 0 },
+        "review_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "base_review_score": { "type": "number", "minimum": 1, "maximum": 5 },
+        "k_defect": { "type": "number", "minimum": 0 },
+        "k_cs": { "type": "number", "minimum": 0 },
+        "k_cs_carry": { "type": "number", "minimum": 0 },
+        "max_cs_carry_penalty": { "type": "number", "minimum": 0 },
+        "rating_memory": { "type": "number", "minimum": 1 },
+        "prior_weight": { "type": "number", "minimum": 1 }
+      }
+    },
+    "competition": {
+      "type": "object",
+      "required": ["share_coef"],
+      "additionalProperties": false,
+      "properties": {
+        "share_coef": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ads": {
+      "type": "object",
+      "required": ["carryover", "max_units", "saturation_spend", "auto_pause_on_stockout", "vat_applicable"],
+      "additionalProperties": false,
+      "properties": {
+        "carryover": { "type": "number", "minimum": 0, "maximum": 1 },
+        "max_units": { "type": "number", "minimum": 0 },
+        "saturation_spend": { "type": "number", "exclusiveMinimum": 0 },
+        "auto_pause_on_stockout": { "type": "boolean" },
+        "vat_applicable": { "type": "boolean" }
+      }
+    },
+    "awareness": {
+      "type": "object",
+      "required": ["decay", "mkt_coef", "mkt_alpha", "wom_coef", "max", "stockout_decay_base", "stockout_decay_ratio"],
+      "additionalProperties": false,
+      "properties": {
+        "decay": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mkt_coef": { "type": "number", "minimum": 0 },
+        "mkt_alpha": { "type": "number", "exclusiveMinimum": 0 },
+        "wom_coef": { "type": "number", "minimum": 0 },
+        "max": { "type": "number", "minimum": 0 },
+        "stockout_decay_base": { "type": "number", "minimum": 0, "maximum": 1 },
+        "stockout_decay_ratio": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "returns": {
+      "type": "object",
+      "required": ["base_rate", "defect_return_rate", "round_trip_shipping_net", "resale_recovery_ratio"],
+      "additionalProperties": false,
+      "properties": {
+        "base_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "defect_return_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "round_trip_shipping_net": { "type": "integer", "minimum": 0 },
+        "resale_recovery_ratio": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": ["qa_hours_per_unit", "catch_efficiency", "sell_inspected_first", "max_defect_rate"],
+      "additionalProperties": false,
+      "properties": {
+        "qa_hours_per_unit": { "type": "number", "exclusiveMinimum": 0 },
+        "catch_efficiency": { "type": "number", "minimum": 0, "maximum": 1 },
+        "sell_inspected_first": { "type": "boolean" },
+        "max_defect_rate": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    },
+    "cs": {
+      "type": "object",
+      "required": [
+        "rate_per_sale", "per_defect", "hours_per_ticket", "forced_ratio",
+        "forced_cap_hours", "force_reduction", "force_reduction_order", "backlog_age_threshold"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rate_per_sale": { "type": "number", "minimum": 0 },
+        "per_defect": { "type": "number", "minimum": 0 },
+        "hours_per_ticket": { "type": "number", "exclusiveMinimum": 0 },
+        "forced_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "forced_cap_hours": { "type": "number", "minimum": 0 },
+        "force_reduction": { "type": "string", "enum": ["proportional", "priority"] },
+        "force_reduction_order": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["qa", "marketing", "b2b", "automation"] }
+        },
+        "backlog_age_threshold": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ops": {
+      "type": "object",
+      "required": ["fixed_hours", "hours_per_unit"],
+      "additionalProperties": false,
+      "properties": {
+        "fixed_hours": { "type": "number", "minimum": 0 },
+        "hours_per_unit": { "type": "number", "minimum": 0 }
+      }
+    },
+    "automation": {
+      "type": "object",
+      "required": ["thresholds", "savings", "saving_cap", "subscription_weekly", "subscription_vat_applicable"],
+      "additionalProperties": false,
+      "properties": {
+        "thresholds": { "type": "array", "items": { "type": "number", "minimum": 0 } },
+        "savings": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 1 } },
+        "saving_cap": { "type": "number", "minimum": 0, "maximum": 0.95 },
+        "subscription_weekly": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "subscription_vat_applicable": { "type": "boolean" }
+      }
+    },
+    "b2b": {
+      "type": "object",
+      "required": [
+        "decay", "leads_per_hour", "p_max", "k", "min_pipeline_for_deal", "max_active_contracts",
+        "qty_min", "qty_max", "duration_weeks", "discount", "payment_lag_weeks",
+        "shipping_cost_per_unit_net", "pipeline_after_deal", "shortfall_penalty_per_unit",
+        "max_strikes", "fulfillment_priority"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "decay": { "type": "number", "minimum": 0, "maximum": 1 },
+        "leads_per_hour": { "type": "number", "minimum": 0 },
+        "p_max": { "type": "number", "minimum": 0, "maximum": 1 },
+        "k": { "type": "number", "exclusiveMinimum": 0 },
+        "min_pipeline_for_deal": { "type": "number", "minimum": 0 },
+        "max_active_contracts": { "type": "integer", "minimum": 0 },
+        "qty_min": { "type": "integer", "minimum": 1 },
+        "qty_max": { "type": "integer", "minimum": 1 },
+        "duration_weeks": { "type": "integer", "minimum": 1 },
+        "discount": { "type": "number", "minimum": 0, "maximum": 0.9 },
+        "payment_lag_weeks": { "type": "integer", "minimum": 1 },
+        "shipping_cost_per_unit_net": { "type": "integer", "minimum": 0 },
+        "pipeline_after_deal": { "type": "number", "minimum": 0, "maximum": 1 },
+        "shortfall_penalty_per_unit": { "type": "integer", "minimum": 0 },
+        "max_strikes": { "type": "integer", "minimum": 1 },
+        "fulfillment_priority": { "type": "string", "enum": ["b2b_first", "b2c_first"] }
+      }
+    },
+    "modifiers": {
+      "type": "object",
+      "required": [
+        "min_competitor_price_index", "min_competitor_count", "min_demand_mult",
+        "min_elasticity_mult", "min_defect_mult", "min_cs_ticket_mult"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "min_competitor_price_index": { "type": "number", "exclusiveMinimum": 0 },
+        "min_competitor_count": { "type": "number", "minimum": 0 },
+        "min_demand_mult": { "type": "number", "exclusiveMinimum": 0 },
+        "min_elasticity_mult": { "type": "number", "exclusiveMinimum": 0 },
+        "min_defect_mult": { "type": "number", "exclusiveMinimum": 0 },
+        "min_cs_ticket_mult": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

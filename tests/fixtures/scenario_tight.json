@@ -1,0 +1,179 @@
+{
+  "scenario": {
+    "scenario_id": "tight_profitable_bankruptcy",
+    "horizon_weeks": 52,
+    "initial": {
+      "cash": 5000000,
+      "inventory": [
+        {
+          "unit_cost_net": 4000,
+          "latent_defect_rate": 0.0,
+          "qty_uninspected": 0,
+          "qty_inspected_ok": 500
+        }
+      ],
+      "rating": 4.3,
+      "review_count": 100,
+      "awareness": 0.0,
+      "competitor_count": 0,
+      "competitor_price_index": 1.0
+    },
+    "bankruptcy": { "threshold": 0 },
+    "product": {
+      "sku": "TEST-01",
+      "name": "테스트 상품",
+      "initial_price": 10000,
+      "price_includes_vat": true,
+      "min_price": 5000,
+      "max_price": 20000,
+      "price_step": 100,
+      "market_ref_price": 10000
+    },
+    "suppliers": [
+      {
+        "id": "factory_a",
+        "name": "테스트 공장",
+        "unit_cost_net": 4000,
+        "moq": 100,
+        "lead_time_weeks": 2,
+        "deposit_ratio": 0.5,
+        "base_defect_rate": 0.0,
+        "lot_noise_sigma": 0.0,
+        "factory_credit_ratio": 0.5,
+        "factory_credit_lag_weeks": 2,
+        "max_delay_weeks": 6,
+        "volume_discounts": []
+      }
+    ],
+    "channel": {
+      "platform_fee_rate": 0.0,
+      "fee_rate_excludes_vat": true,
+      "settlement_lag_weeks": 3,
+      "shipping_cost_per_unit_net": 0,
+      "shipping_payment_lag_weeks": 1,
+      "fee_refunded_on_return": true
+    },
+    "fixed_costs_weekly": [
+      { "id": "fixed_all", "label": "고정비", "amount_net": 400000, "vat_applicable": false }
+    ],
+    "vat": {
+      "rate": 0.0,
+      "mode": "output_minus_input",
+      "payment_weeks": [26, 52],
+      "rounding_unit": 10,
+      "refund_if_negative": false,
+      "refund_lag_weeks": 4
+    },
+    "time": { "weekly_hours": 50 },
+    "negotiation_bounds": {
+      "min_cost_multiplier": 0.85,
+      "max_cost_multiplier": 1.15,
+      "min_lead_time_weeks": 1,
+      "max_lead_time_weeks": 6
+    }
+  },
+  "balance": {
+    "history_window": 8,
+    "rolling_window_weeks": 4,
+    "forecast_weeks": 6,
+    "max_events_per_week": 2,
+    "demand": {
+      "base_weekly": 150,
+      "elasticity": 0.0,
+      "price_ratio_min": 0.5,
+      "price_ratio_max": 2.0,
+      "noise_sigma": 0.0,
+      "seasonality": "flat"
+    },
+    "reputation": {
+      "rating_min": 1.0,
+      "rating_max": 5.0,
+      "rating_pivot": 4.3,
+      "k_rating": 0.0,
+      "trust_min": 1.0,
+      "trust_reviews": 50,
+      "review_rate": 0.0,
+      "base_review_score": 4.6,
+      "k_defect": 0.0,
+      "k_cs": 0.0,
+      "k_cs_carry": 0.0,
+      "max_cs_carry_penalty": 0.0,
+      "rating_memory": 200,
+      "prior_weight": 10
+    },
+    "competition": { "share_coef": 0.0 },
+    "ads": {
+      "carryover": 0.5,
+      "max_units": 50,
+      "saturation_spend": 500000,
+      "auto_pause_on_stockout": true,
+      "vat_applicable": false
+    },
+    "awareness": {
+      "decay": 0.0,
+      "mkt_coef": 0.0,
+      "mkt_alpha": 1.0,
+      "wom_coef": 0.0,
+      "max": 1.5,
+      "stockout_decay_base": 0.0,
+      "stockout_decay_ratio": 0.0
+    },
+    "quality": {
+      "qa_hours_per_unit": 0.02,
+      "catch_efficiency": 0.85,
+      "sell_inspected_first": true,
+      "max_defect_rate": 0.5
+    },
+    "returns": {
+      "base_rate": 0.0,
+      "defect_return_rate": 0.0,
+      "round_trip_shipping_net": 0,
+      "resale_recovery_ratio": 0.0
+    },
+    "cs": {
+      "rate_per_sale": 0.0,
+      "per_defect": 0.0,
+      "hours_per_ticket": 0.25,
+      "forced_ratio": 1.0,
+      "forced_cap_hours": 30.0,
+      "force_reduction": "proportional",
+      "force_reduction_order": ["automation", "b2b", "marketing", "qa"],
+      "backlog_age_threshold": 10
+    },
+    "ops": { "fixed_hours": 5.0, "hours_per_unit": 0.0 },
+    "automation": {
+      "thresholds": [20, 60, 120],
+      "savings": [0.10, 0.25, 0.40],
+      "saving_cap": 0.6,
+      "subscription_weekly": [0, 30000, 50000],
+      "subscription_vat_applicable": false
+    },
+    "b2b": {
+      "decay": 0.15,
+      "leads_per_hour": 1.0,
+      "p_max": 0.35,
+      "k": 30.0,
+      "min_pipeline_for_deal": 0.0,
+      "max_active_contracts": 10,
+      "qty_min": 30,
+      "qty_max": 80,
+      "duration_weeks": 8,
+      "discount": 0.25,
+      "payment_lag_weeks": 6,
+      "shipping_cost_per_unit_net": 0,
+      "pipeline_after_deal": 0.3,
+      "shortfall_penalty_per_unit": 5000,
+      "max_strikes": 2,
+      "fulfillment_priority": "b2b_first"
+    },
+    "modifiers": {
+      "min_competitor_price_index": 0.3,
+      "min_competitor_count": 0.0,
+      "min_demand_mult": 0.1,
+      "min_elasticity_mult": 0.2,
+      "min_defect_mult": 0.1,
+      "min_cs_ticket_mult": 0.1
+    }
+  },
+  "events": { "events": [] }
+}

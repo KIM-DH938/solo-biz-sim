@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SoloBizSim Scenario Config",
+  "type": "object",
+  "required": [
+    "scenario_id", "horizon_weeks", "initial", "bankruptcy", "product",
+    "suppliers", "channel", "fixed_costs_weekly", "vat", "time", "negotiation_bounds"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "scenario_id": { "type": "string", "minLength": 1 },
+    "horizon_weeks": { "type": "integer", "minimum": 1 },
+    "initial": {
+      "type": "object",
+      "required": ["cash", "inventory", "rating", "review_count", "awareness", "competitor_count", "competitor_price_index"],
+      "additionalProperties": false,
+      "properties": {
+        "cash": { "type": "integer", "minimum": 0 },
+        "inventory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["unit_cost_net", "latent_defect_rate", "qty_uninspected", "qty_inspected_ok"],
+            "additionalProperties": false,
+            "properties": {
+              "unit_cost_net": { "type": "integer", "minimum": 0 },
+              "latent_defect_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "qty_uninspected": { "type": "integer", "minimum": 0 },
+              "qty_inspected_ok": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "rating": { "type": "number", "minimum": 1.0, "maximum": 5.0 },
+        "review_count": { "type": "integer", "minimum": 0 },
+        "awareness": { "type": "number", "minimum": 0 },
+        "competitor_count": { "type": "integer", "minimum": 0 },
+        "competitor_price_index": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "bankruptcy": {
+      "type": "object",
+      "required": ["threshold"],
+      "additionalProperties": false,
+      "properties": {
+        "threshold": { "type": "integer" }
+      }
+    },
+    "product": {
+      "type": "object",
+      "required": ["sku", "name", "initial_price", "price_includes_vat", "min_price", "max_price", "price_step", "market_ref_price"],
+      "additionalProperties": false,
+      "properties": {
+        "sku": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "initial_price": { "type": "integer", "minimum": 1 },
+        "price_includes_vat": { "type": "boolean" },
+        "min_price": { "type": "integer", "minimum": 1 },
+        "max_price": { "type": "integer", "minimum": 1 },
+        "price_step": { "type": "integer", "minimum": 1 },
+        "market_ref_price": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "suppliers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "name", "unit_cost_net", "moq", "lead_time_weeks", "deposit_ratio",
+          "base_defect_rate", "lot_noise_sigma", "factory_credit_ratio",
+          "factory_credit_lag_weeks", "max_delay_weeks", "volume_discounts"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "unit_cost_net": { "type": "integer", "minimum": 0 },
+          "moq": { "type": "integer", "minimum": 1 },
+          "lead_time_weeks": { "type": "integer", "minimum": 1 },
+          "deposit_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+          "base_defect_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "lot_noise_sigma": { "type": "number", "minimum": 0 },
+          "factory_credit_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+          "factory_credit_lag_weeks": { "type": "integer", "minimum": 1 },
+          "max_delay_weeks": { "type": "integer", "minimum": 0 },
+          "volume_discounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["min_qty", "discount"],
+              "additionalProperties": false,
+              "properties": {
+                "min_qty": { "type": "integer", "minimum": 1 },
+                "discount": { "type": "number", "minimum": 0, "maximum": 0.9 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "required": [
+        "platform_fee_rate", "fee_rate_excludes_vat", "settlement_lag_weeks",
+        "shipping_cost_per_unit_net", "shipping_payment_lag_weeks", "fee_refunded_on_return"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "platform_fee_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "fee_rate_excludes_vat": { "type": "boolean" },
+        "settlement_lag_weeks": { "type": "integer", "minimum": 0 },
+        "shipping_cost_per_unit_net": { "type": "integer", "minimum": 0 },
+        "shipping_payment_lag_weeks": { "type": "integer", "minimum": 1 },
+        "fee_refunded_on_return": { "type": "boolean" }
+      }
+    },
+    "fixed_costs_weekly": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "amount_net", "vat_applicable"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 },
+          "amount_net": { "type": "integer", "minimum": 0 },
+          "vat_applicable": { "type": "boolean" }
+        }
+      }
+    },
+    "vat": {
+      "type": "object",
+      "required": ["rate", "mode", "payment_weeks", "rounding_unit", "refund_if_negative", "refund_lag_weeks"],
+      "additionalProperties": false,
+      "properties": {
+        "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mode": { "type": "string", "enum": ["output_minus_input", "simple_output"] },
+        "payment_weeks": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "rounding_unit": { "type": "integer", "minimum": 1 },
+        "refund_if_negative": { "type": "boolean" },
+        "refund_lag_weeks": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "time": {
+      "type": "object",
+      "required": ["weekly_hours"],
+      "additionalProperties": false,
+      "properties": {
+        "weekly_hours": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "negotiation_bounds": {
+      "type": "object",
+      "required": ["min_cost_multiplier", "max_cost_multiplier", "min_lead_time_weeks", "max_lead_time_weeks"],
+      "additionalProperties": false,
+      "properties": {
+        "min_cost_multiplier": { "type": "number", "exclusiveMinimum": 0 },
+        "max_cost_multiplier": { "type": "number", "exclusiveMinimum": 0 },
+        "min_lead_time_weeks": { "type": "integer", "minimum": 1 },
+        "max_lead_time_weeks": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
