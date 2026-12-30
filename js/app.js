@@ -1,4 +1,4 @@
-// 사장님 키우기 RPG 메인 UI 컨트롤러 (HUD·업무카드·퀘스트·성장·발주/빠른정산·위기배틀·타임머신)
+// 사장님 키우기 RPG 메인 UI 컨트롤러 (현실 월급·자동화구축·경영방침·B2B협상·성장차트·위기배틀 통합)
 (() => {
   const E = window.BizRpgEngine;
   const A = window.BizAudio;
@@ -9,7 +9,7 @@
   let draft = null;
   let world = null;
   let activePanel = null;
-  let subTab = "tasks"; // tasks|quests, hero|staff
+  let subTab = "tasks"; // tasks|quests, build|staff|hero
   let dialogues = [];
   let dlgIndex = 0;
   let dlgTypeTimer = null;
@@ -27,7 +27,8 @@
   }
 
   function makeDefaultDraft(st) {
-    const ap = E.computeApBudget(st);
+    const stance = st.fatigue >= 4 ? "balanced" : (st.lastStance || "balanced");
+    const ap = E.computeApBudget(st, stance);
     const picks = [];
     let rem = ap.freeAp;
     const tryPick = (id) => {
@@ -48,11 +49,14 @@
 
     const sups = E.getSuppliers(st);
     return {
+      stance,
       taskIds: picks,
       supplierId: sups[0].id,
+      poTerms: "split50",
       poQty: 0,
       price: st.price,
       promoPct: 0,
+      adChannel: st.lastAdChannel || "search",
       adBudget: st.stockInsp + st.stockUninsp > 0 ? 200_000 : 0,
       factoringAmount: 0,
       hireIds: [],
@@ -75,7 +79,6 @@
     }
   }
 
-  // 타이틀 화면 초기화
   function initTitleScreen() {
     const titleCanvas = $("titleHeroCanvas");
     let frame = 0;
@@ -119,17 +122,19 @@
   function startSession(st) {
     state = st;
     draft = makeDefaultDraft(state);
+    lastDlgSig = "";
     $("titleScreen").classList.add("hidden");
     closeSheet();
     refreshAll();
     if (state.pendingCrisis) openBattleModal();
+    else if (state.pendingB2bOffer) openB2bOfferModal();
     else if (state.status !== "RUNNING") openEndingModal();
   }
 
   function refreshAll() {
     if (!state) return;
     const prev = E.previewDraft(state, draft);
-    const ap = E.computeApBudget(state);
+    const ap = E.computeApBudget(state, draft.stance);
     const job = E.getJobClass(state.hero.level);
     const seas = E.getSeasonInfo(Math.max(1, state.week + 1));
     const xpNeed = E.xpRequiredForLevel(state.hero.level);
@@ -138,8 +143,12 @@
     $("hudJob").textContent = `${state.hero.name} · ${job.title}`;
     $("hudXpFill").style.width = `${Math.min(100, Math.round((state.hero.xp / xpNeed) * 100))}%`;
     const dot = $("hudStatDot");
+    const readyBuilds = E.BUILD_PROJECTS.filter((p) => !E.hasProject(state, p.id) && p.checkReq(state) && state.cash >= p.cost + 1_500_000).length;
     if (state.hero.statPoints > 0) {
       dot.textContent = `+${state.hero.statPoints}`;
+      dot.classList.remove("hidden");
+    } else if (readyBuilds > 0) {
+      dot.textContent = `구축${readyBuilds}`;
       dot.classList.remove("hidden");
     } else {
       dot.classList.add("hidden");
@@ -172,22 +181,20 @@
 
     // 상단 선택 계획 미니칩
     const pills = [];
-    if (draft.taskIds.length) pills.push(`⚔️ 업무 ${draft.taskIds.length}개 (+${prev.taskTotals.xpEst}XP)`);
-    if (draft.poQty > 0) pills.push(`📦 발주 ${draft.poQty}개`);
+    const stObj = E.STANCES.find((x) => x.id === draft.stance);
+    if (stObj && stObj.id !== "balanced") pills.push(stObj.name);
+    if (draft.taskIds.length) pills.push(`⚔️ 업무 ${draft.taskIds.length} (+${prev.taskTotals.xpEst}XP)`);
+    if (draft.poQty > 0) pills.push(`📦 발주 ${draft.poQty}개${draft.poTerms === "prepay100" ? "(-5%)" : ""}`);
     if (draft.factoringAmount > 0) pills.push(`💳 빠른정산 ${fmtMan(draft.factoringAmount)}`);
     if (draft.promoPct > 0) pills.push(`🔥 -${draft.promoPct}% 떨이`);
     if (draft.hireIds.length) pills.push(`👥 채용 ${draft.hireIds.length}명`);
     $("planPillBar").innerHTML = pills.map((p) => `<span class="plan-pill">${p}</span>`).join("");
 
-    // 대화창 업데이트
     dialogues = E.buildDialogues(state, prev);
     if (dlgIndex >= dialogues.length) dlgIndex = 0;
-    renderDialogue();
+    renderDialogue(false, false);
 
-    // 도트 월드 업데이트
     world.update(state, draft, prev);
-
-    // 열려있는 바텀 시트 실시간 재렌더
     if (activePanel) renderSheetContent(activePanel);
   }
 
@@ -216,7 +223,6 @@
       return;
     }
 
-    // GBA 포켓몬 스타일 타자기 대화 + 입 움직이는 초상화
     dlgTyping = true;
     let pos = 0;
     $("dlgText").textContent = "";
@@ -240,7 +246,7 @@
     activePanel = panel;
     if (defaultSub) subTab = defaultSub;
     else if (panel === "tasks") subTab = "tasks";
-    else if (panel === "hero") subTab = "hero";
+    else if (panel === "hero") subTab = "build";
 
     $("sheetBackdrop").classList.remove("hidden");
     $("drawerSheet").classList.remove("hidden");
@@ -257,23 +263,80 @@
     $("cmdBar").querySelectorAll(".cmd-btn").forEach((b) => b.classList.remove("active"));
   }
 
+  // 초선명 SVG 기업 성장 추이 차트 (월환산 매출 · 순자산 · 현금)
+  function buildGrowthSvg(history) {
+    if (!history || history.length < 2) {
+      return `<div class="task-desc" style="padding:12px 0;text-align:center;">2주 이상 진행하면 1인 기업 성장 곡선 그래프가 표시됩니다.</div>`;
+    }
+    const w = 320;
+    const h = 112;
+    const padL = 8;
+    const padR = 8;
+    const padT = 10;
+    const padB = 14;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+
+    const mrrSeries = history.map((_, idx) => {
+      const slice = history.slice(Math.max(0, idx - 3), idx + 1);
+      const avg = slice.reduce((a, x) => a + x.revenueNetWeek, 0) / slice.length;
+      return avg * 4;
+    });
+    const nwSeries = history.map((x) => x.netWorthEnd);
+    const cashSeries = history.map((x) => x.cashEnd);
+
+    const allVals = [...mrrSeries, ...nwSeries, ...cashSeries, 0];
+    const minV = Math.min(...allVals);
+    const maxV = Math.max(25_000_000, ...allVals);
+    const span = Math.max(1, maxV - minV);
+
+    const toPts = (arr) =>
+      arr
+        .map((v, i) => {
+          const x = padL + (i / Math.max(1, arr.length - 1)) * plotW;
+          const y = padT + (1 - (v - minV) / span) * plotH;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(" ");
+
+    const zeroY = padT + (1 - (0 - minV) / span) * plotH;
+    return `
+      <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:112px;display:block;">
+        <line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${w - padR}" y2="${zeroY.toFixed(1)}" stroke="#475569" stroke-dasharray="3,3" stroke-width="1"/>
+        <polyline fill="none" stroke="#FACC15" stroke-width="2.2" points="${toPts(mrrSeries)}"/>
+        <polyline fill="none" stroke="#34D399" stroke-width="2.2" points="${toPts(nwSeries)}"/>
+        <polyline fill="none" stroke="#38BDF8" stroke-width="2.2" points="${toPts(cashSeries)}"/>
+      </svg>
+      <div class="chart-legend">
+        <span style="color:#FACC15;">● 월환산 매출</span>
+        <span style="color:#34D399;">● 순자산</span>
+        <span style="color:#38BDF8;">● 현금 잔고</span>
+      </div>
+    `;
+  }
+
   // ---------- 바텀 시트 4종 렌더러 ----------
 
   function renderSheetContent(panel) {
     const body = $("sheetBody");
     const prev = E.previewDraft(state, draft);
-    const ap = E.computeApBudget(state);
+    const ap = E.computeApBudget(state, draft.stance);
 
     if (panel === "tasks") {
-      $("sheetTitle").textContent = "⚔️ 이번 주 업무 & 퀘스트북";
+      $("sheetTitle").textContent = "⚔️ 이번 주 경영 방침 · 업무 · 퀘스트";
       const tabHtml = `
         <div class="sub-tabs">
-          <button class="sub-tab-btn ${subTab === "tasks" ? "active" : ""}" data-sub="tasks">📋 이번 주 업무 (${prev.taskTotals.apUsed}/${ap.freeAp}h)</button>
+          <button class="sub-tab-btn ${subTab === "tasks" ? "active" : ""}" data-sub="tasks">📋 방침 & 업무 (${prev.taskTotals.apUsed}/${ap.freeAp}h)</button>
           <button class="sub-tab-btn ${subTab === "quests" ? "active" : ""}" data-sub="quests">📜 퀘스트 (${state.completedQuests.length}/${E.MAIN_QUESTS.length})</button>
         </div>
       `;
       if (subTab === "tasks") {
         const remAp = Math.max(0, ap.freeAp - prev.taskTotals.apUsed);
+        const curStance = E.STANCES.find((x) => x.id === draft.stance) || E.STANCES[0];
+        const stanceBtns = E.STANCES.map((s) => `
+          <button type="button" class="pill-choice ${draft.stance === s.id ? "active" : ""}" data-stance="${s.id}">${s.name}</button>
+        `).join("");
+
         const cardsHtml = E.TASKS.map((t) => {
           const sel = draft.taskIds.includes(t.id);
           const dis = !sel && t.ap > remAp;
@@ -288,8 +351,14 @@
         body.innerHTML = `
           ${tabHtml}
           <div class="rpg-section">
-            <div class="kv-line"><span>총 행동력(AP) · 고정운영 · 강제CS</span><strong>${ap.totalAp}h / -${ap.fixedOps}h / -${ap.forcedCs}h</strong></div>
-            <div class="kv-line"><span>남은 자유 행동력 / 예상 획득 XP</span><strong class="kv-pos">${remAp}h 남음 · +${prev.taskTotals.xpEst} XP</strong></div>
+            <div class="rpg-sec-title"><span>🧭 이번 주 CEO 경영 방침</span><span class="tag-badge ${state.fatigue >= 4 ? "red" : ""}">피로도 ${state.fatigue}/8${ap.fatiguePen ? ` (-${ap.fatiguePen}h)` : ""}</span></div>
+            <div class="choice-row-btns">${stanceBtns}</div>
+            <div class="task-desc" style="margin-top:6px;">${curStance.desc}</div>
+          </div>
+
+          <div class="rpg-section">
+            <div class="kv-line"><span>총 AP · 고정운영 · 강제CS</span><strong>${ap.totalAp}h / -${ap.fixedOps}h / -${ap.forcedCs}h</strong></div>
+            <div class="kv-line"><span>남은 자유 행동력 / 예상 XP</span><strong class="kv-pos">${remAp}h 남음 · +${prev.taskTotals.xpEst} XP</strong></div>
             <div class="choice-row-btns">
               <button type="button" class="btn-pixel btn-sm" id="btnRecTasks">✨ 추천 스케줄</button>
               <button type="button" class="btn-pixel btn-sm" id="btnClearTasks">🧹 전부 해제</button>
@@ -297,6 +366,25 @@
           </div>
           <div class="task-grid">${cardsHtml}</div>
         `;
+
+        body.querySelectorAll("[data-stance]").forEach((b) => {
+          b.onclick = () => {
+            A.tap();
+            draft.stance = b.dataset.stance;
+            // 방침 변경으로 AP가 줄어들면 초과 업무 자동 정리
+            const nextAp = E.computeApBudget(state, draft.stance).freeAp;
+            let sum = 0;
+            draft.taskIds = draft.taskIds.filter((tid) => {
+              const t = E.TASKS.find((x) => x.id === tid);
+              if (t && sum + t.ap <= nextAp) {
+                sum += t.ap;
+                return true;
+              }
+              return false;
+            });
+            refreshAll();
+          };
+        });
         body.querySelectorAll("[data-task]").forEach((btn) => {
           btn.onclick = () => {
             const tid = btn.dataset.task;
@@ -347,20 +435,22 @@
     }
 
     if (panel === "finance") {
-      $("sheetTitle").textContent = "🏭 공장 발주 · 빠른정산 · 현금 레이더";
+      $("sheetTitle").textContent = "🏭 발주 조건 · 가격마진 · 현금 레이더";
       const sups = E.getSuppliers(state);
       const sup = sups.find((s) => s.id === draft.supplierId) || sups[0];
+      const prepay = draft.poTerms === "prepay100";
+      const unitEff = prepay ? Math.round(sup.unitCost * 0.95) : sup.unitCost;
       const poOpts = [0, sup.moq, sup.moq + 50, sup.moq + 100, sup.moq + 200, sup.moq * 2];
-      const poGross = draft.poQty > 0 ? Math.round(sup.unitCost * draft.poQty * 1.1) : 0;
-      const poDep = Math.round(poGross * 0.5);
+      const poGross = draft.poQty > 0 ? Math.round(unitEff * draft.poQty * 1.1) : 0;
+      const poDep = prepay ? poGross : Math.round(poGross * 0.5);
       const maxFac = E.getMaxFactorable(state);
       const facRatePct = (E.getFactoringFeeRate(state) * 100).toFixed(1);
       const diff = E.DIFFICULTIES[state.diffId];
       const odLim = E.getEffectiveOverdraftLimit(state);
       const facNetEst = draft.factoringAmount > 0 ? draft.factoringAmount - Math.round(draft.factoringAmount * E.getFactoringFeeRate(state)) : 0;
       const buyPower = state.cash + facNetEst - E.getBankruptcyThreshold(state);
+      const ue = prev.unitEcon;
 
-      // 6주 미니 막대 레이더
       const maxAbs = Math.max(10_000_000, ...prev.forecast.map((f) => Math.abs(f.endingCash)));
       const radarHtml = prev.forecast.map((f) => {
         const pct = Math.max(8, Math.min(100, Math.round((Math.max(0, f.endingCash) / maxAbs) * 100)));
@@ -370,32 +460,42 @@
             <div>W${f.week}</div>
             <div class="radar-bar-track"><div class="radar-bar-fill" style="height:${pct}%;background:${col}"></div></div>
             <div style="color:${col}">${fmtMan(f.endingCash)}</div>
+            ${f.isPayday ? `<div class="payday-tag">월급</div>` : f.isVat ? `<div class="payday-tag">부가세</div>` : ""}
           </div>
         `;
       }).join("");
 
       const wosTxt = prev.weeksOfSupply !== null ? `${prev.weeksOfSupply.toFixed(1)}주치` : "재고 없음";
+      const adChObj = E.AD_CHANNELS.find((c) => c.id === draft.adChannel) || E.AD_CHANNELS[0];
+
       body.innerHTML = `
         <div class="rpg-section">
-          <div class="rpg-sec-title"><span>📉 향후 6주 현금 레이더 (초안 반영)</span><span>파산선 ${odLim > 0 ? `-${fmtMan(odLim)}` : "0원"}</span></div>
+          <div class="rpg-sec-title"><span>📉 향후 6주 현금 레이더 (월급날·잔금 반영)</span><span>파산선 ${odLim > 0 ? `-${fmtMan(odLim)}` : "0원"}</span></div>
           <div class="radar-bars">${radarHtml}</div>
           <div class="kv-line" style="margin-top:6px;"><span>🎯 예상 판매 / 재고 여유</span><strong>B2C ${prev.expB2cSold}·B2B ${prev.expB2bShip} (${wosTxt})</strong></div>
-          <div class="kv-line"><span>🔍 예상 QA 검수 / 미수금</span><strong>${prev.qaInspectEst}개 / ${fmtMan(E.getReceivablesTotal(state))}</strong></div>
+          <div class="kv-line"><span>💹 대당 순마진 (수수료 ${(ue.feeRate * 100).toFixed(1)}% · 물류 ${ue.shipUnit.toLocaleString()}원)</span><strong class="${ue.unitMargin > 0 ? "kv-pos" : "kv-neg"}">${ue.unitMargin.toLocaleString()}원 (${ue.marginPct}%)</strong></div>
         </div>
 
         <div class="rpg-section">
-          <div class="rpg-sec-title"><span>🏭 공장 2원화 · 50개 단위 발주</span><span>납기 ${sup.lead}주</span></div>
+          <div class="rpg-sec-title"><span>🏭 공장 2원화 · 결제조건 협상</span><span>단가 ${unitEff.toLocaleString()}원 · ${sup.lead}주</span></div>
           <div class="choice-row-btns">
             ${sups.map((s) => `<button type="button" class="pill-choice ${s.id === sup.id ? "active" : ""}" data-sup="${s.id}">${s.name}<br/>${(s.unitCost / 1000).toFixed(1)}천 · ${s.lead}주</button>`).join("")}
           </div>
           <div class="choice-row-btns">
+            <button type="button" class="pill-choice ${!prepay ? "active" : ""}" data-terms="split50">표준 선금50 / 잔금50</button>
+            <button type="button" class="pill-choice ${prepay ? "active" : ""}" data-terms="prepay100">⚡ 전액 선결제 (원가 -5%)</button>
+          </div>
+          <div class="choice-row-btns">
             ${poOpts.map((q) => {
-              const needDep = q > 0 ? Math.round(Math.round(sup.unitCost * q * 1.1) * 0.5) : 0;
+              const g = q > 0 ? Math.round(unitEff * q * 1.1) : 0;
+              const needDep = prepay ? g : Math.round(g * 0.5);
               const overDep = q > 0 && needDep > buyPower;
               return `<button type="button" class="pill-choice ${draft.poQty === q ? "active" : ""}" data-poq="${q}" ${overDep ? "disabled" : ""}>${q === 0 ? "안함" : q + "개"}</button>`;
             }).join("")}
           </div>
-          ${draft.poQty > 0 ? `<div class="kv-line" style="margin-top:5px;"><span>선금 50% (즉시) / 잔금 50% (W${state.week + 1 + sup.lead})</span><strong class="kv-neg">-${fmtMan(poDep)} / -${fmtMan(poGross - poDep)}</strong></div>` : `<div class="task-desc" style="margin-top:5px;">현재 선금 가용 여력 · ${fmtMan(Math.max(0, buyPower))}</div>`}
+          ${draft.poQty > 0
+            ? `<div class="kv-line" style="margin-top:5px;"><span>즉시 출금 / 입고 주(W${state.week + 1 + sup.lead}) 잔금</span><strong class="kv-neg">-${fmtMan(poDep)} / ${poGross - poDep > 0 ? `-${fmtMan(poGross - poDep)}` : "0원"}</strong></div>`
+            : `<div class="task-desc" style="margin-top:5px;">현재 즉시 발주 여력 · ${fmtMan(Math.max(0, buyPower))}</div>`}
         </div>
 
         <div class="rpg-section">
@@ -412,18 +512,23 @@
         </div>
 
         <div class="rpg-section">
-          <div class="rpg-sec-title"><span>📣 광고 · 판매가 · 1주 떨이 세일</span><span>실효가 ${prev.effPrice.toLocaleString()}원</span></div>
-          <div class="task-desc">기본 판매가 설정 (현재 ${draft.price.toLocaleString()}원)</div>
+          <div class="rpg-sec-title"><span>📣 가격 · 광고 채널 믹스 · 1주 떨이</span><span>실효가 ${prev.effPrice.toLocaleString()}원</span></div>
+          <div class="task-desc">판매가 미세 조정 (기준 ${E.hasProject(state, "prod_pro") ? "68,000 Pro" : "59,000"}원)</div>
           <div class="choice-row-btns">
-            <button type="button" class="pill-choice" data-pstep="-2000">-2,000원</button>
-            <button type="button" class="pill-choice ${draft.price === 59_000 ? "active" : ""}" data-pset="59000">59,000 정가</button>
-            <button type="button" class="pill-choice" data-pstep="2000">+2,000원</button>
+            <button type="button" class="pill-choice" data-pstep="-2000">-2천</button>
+            <button type="button" class="pill-choice" data-pstep="-1000">-1천</button>
+            <button type="button" class="pill-choice" data-pset="${E.hasProject(state, "prod_pro") ? 68000 : 59000}">권장가</button>
+            <button type="button" class="pill-choice" data-pstep="1000">+1천</button>
+            <button type="button" class="pill-choice" data-pstep="2000">+2천</button>
           </div>
-          <div class="task-desc" style="margin-top:6px;">주간 퍼포먼스 광고비</div>
+          <div class="task-desc" style="margin-top:7px;">광고 채널 전략 · ${adChObj.desc}</div>
           <div class="choice-row-btns">
-            ${[0, 200_000, 350_000, 500_000].map((a) => `<button type="button" class="pill-choice ${draft.adBudget === a ? "active" : ""}" data-ad="${a}">${a === 0 ? "0원" : fmtMan(a)}</button>`).join("")}
+            ${E.AD_CHANNELS.map((c) => `<button type="button" class="pill-choice ${draft.adChannel === c.id ? "active" : ""}" data-adch="${c.id}">${c.name}</button>`).join("")}
           </div>
-          <div class="task-desc" style="margin-top:6px;">1주 재고 떨이 프로모션 (다음 주 정가 복귀)</div>
+          <div class="choice-row-btns">
+            ${[0, 200_000, 400_000, 700_000].map((a) => `<button type="button" class="pill-choice ${draft.adBudget === a ? "active" : ""}" data-ad="${a}">${a === 0 ? "광고 0원" : fmtMan(a)}</button>`).join("")}
+          </div>
+          <div class="task-desc" style="margin-top:7px;">1주 재고 떨이 프로모션 (다음 주 자동 정가 복귀)</div>
           <div class="choice-row-btns">
             ${[0, 10, 20, 30].map((p) => `<button type="button" class="pill-choice ${draft.promoPct === p ? "active" : ""}" data-promo="${p}">${p === 0 ? "정가" : `-${p}%`}</button>`).join("")}
           </div>
@@ -432,6 +537,9 @@
 
       body.querySelectorAll("[data-sup]").forEach((b) => {
         b.onclick = () => { A.tap(); draft.supplierId = b.dataset.sup; draft.poQty = 0; refreshAll(); };
+      });
+      body.querySelectorAll("[data-terms]").forEach((b) => {
+        b.onclick = () => { A.tap(); draft.poTerms = b.dataset.terms; draft.poQty = 0; refreshAll(); };
       });
       body.querySelectorAll("[data-poq]").forEach((b) => {
         b.onclick = () => {
@@ -448,10 +556,13 @@
         b.onclick = () => { A.coin(); draft.factoringAmount = Number(b.dataset.fac); refreshAll(); };
       });
       body.querySelectorAll("[data-pstep]").forEach((b) => {
-        b.onclick = () => { A.tap(); draft.price = Math.max(39_000, Math.min(89_000, draft.price + Number(b.dataset.pstep))); refreshAll(); };
+        b.onclick = () => { A.tap(); draft.price = Math.max(39_000, Math.min(99_000, draft.price + Number(b.dataset.pstep))); refreshAll(); };
       });
       body.querySelectorAll("[data-pset]").forEach((b) => {
         b.onclick = () => { A.tap(); draft.price = Number(b.dataset.pset); refreshAll(); };
+      });
+      body.querySelectorAll("[data-adch]").forEach((b) => {
+        b.onclick = () => { A.tap(); draft.adChannel = b.dataset.adch; refreshAll(); };
       });
       body.querySelectorAll("[data-ad]").forEach((b) => {
         b.onclick = () => { A.tap(); draft.adBudget = Number(b.dataset.ad); refreshAll(); };
@@ -463,17 +574,129 @@
     }
 
     if (panel === "hero") {
-      $("sheetTitle").textContent = "👤 사업가 캐릭터 성장 & 팀원 영입";
+      $("sheetTitle").textContent = "🏗️ 자동화·인프라 구축 · 팀원(월급) · 스탯";
       const job = E.getJobClass(state.hero.level);
       const nextJob = E.JOB_CLASSES[job.tier + 1] || null;
       const tabHtml = `
-        <div class="sub-tabs">
-          <button class="sub-tab-btn ${subTab === "hero" ? "active" : ""}" data-sub="hero">🧙 캐릭터 스탯 (${state.hero.statPoints > 0 ? `+${state.hero.statPoints}` : `Lv.${state.hero.level}`})</button>
-          <button class="sub-tab-btn ${subTab === "staff" ? "active" : ""}" data-sub="staff">👥 팀원 채용 (${state.hiredStaff.length}/3)</button>
+        <div class="sub-tabs-3">
+          <button class="sub-tab-btn ${subTab === "build" ? "active" : ""}" data-sub="build">🏗️ 구축 (${state.builtProjects.length}/${E.BUILD_PROJECTS.length})</button>
+          <button class="sub-tab-btn ${subTab === "staff" ? "active" : ""}" data-sub="staff">👥 팀원 (${state.hiredStaff.length}/${E.STAFF_ROSTER.length})</button>
+          <button class="sub-tab-btn ${subTab === "hero" ? "active" : ""}" data-sub="hero">🧙 스탯 ${state.hero.statPoints > 0 ? `(+${state.hero.statPoints})` : `Lv.${state.hero.level}`}</button>
         </div>
       `;
 
-      if (subTab === "hero") {
+      if (subTab === "build") {
+        const threshold = E.getBankruptcyThreshold(state);
+        const upkeep = E.getMonthlyProjectUpkeep(state);
+        const buildHtml = E.BUILD_PROJECTS.map((p) => {
+          const isBuilt = E.hasProject(state, p.id);
+          const reqOk = p.checkReq(state);
+          const cashOk = state.cash - p.cost >= threshold;
+          const statusCls = isBuilt ? "built" : (reqOk && cashOk) ? "ready" : "locked";
+          let actionHtml = "";
+          if (isBuilt) {
+            actionHtml = `<span class="tag-badge green">🏆 구축 완료</span>`;
+          } else if (!reqOk) {
+            actionHtml = `<span class="tag-badge">🔒 여건 미달 · ${p.reqText}</span>`;
+          } else if (!cashOk) {
+            actionHtml = `<span class="tag-badge red">💰 현금 부족 (${fmtMan(p.cost)} 필요)</span>`;
+          } else {
+            actionHtml = `<button type="button" class="btn-pixel btn-sm btn-gold" data-build="${p.id}">🏗️ 즉시 구축 (-${fmtMan(p.cost)})</button>`;
+          }
+          return `
+            <div class="build-card ${statusCls}">
+              <div class="quest-head">
+                <span>${p.icon} ${p.name}</span>
+                <span class="quest-reward">${fmtMan(p.cost)}${p.monthlyUpkeep > 0 ? ` · 월${fmtMan(p.monthlyUpkeep)}` : ""}</span>
+              </div>
+              <div class="task-desc" style="color:#E2E8F0;margin-bottom:5px;">${p.effectText}</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <span class="tag-badge">${p.cat}</span>
+                ${actionHtml}
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        body.innerHTML = `
+          ${tabHtml}
+          <div class="rpg-section">
+            <div class="kv-line"><span>자동화 숙련 / 월간 시스템 유지비</span><strong>${Math.round(state.automationHours)}h (Lv.${state.automationLevel}) / 월 ${fmtMan(upkeep)}</strong></div>
+            <div class="task-desc">여건(매출·판매·스탯)이 갖춰지면 직원 고용 대신 시스템 구축·자사몰·신제품 투자를 직접 결정해 회사를 키우세요!</div>
+          </div>
+          ${buildHtml}
+        `;
+
+        body.querySelectorAll("[data-build]").forEach((b) => {
+          b.onclick = () => {
+            const res = E.buildProject(state, b.dataset.build);
+            if (res.ok) {
+              A.quest();
+              world.celebrate(res.leveled.length ? "level" : "quest");
+              world.spawnFloater(`${res.project.icon} 구축 완료!`, "#FACC15", 156, 86, true);
+              if (res.leveled.length) A.levelUp();
+              draft.price = state.price;
+              refreshAll();
+            } else {
+              A.alarm();
+            }
+          };
+        });
+      } else if (subTab === "staff") {
+        const staffInfo = E.getStaffBonuses(state);
+        const nextPayWeek = Math.ceil((state.week + 1) / 4) * 4;
+        const staffHtml = E.STAFF_ROSTER.map((r) => {
+          const isHired = state.hiredStaff.includes(r.id);
+          const pendingHire = draft.hireIds.includes(r.id);
+          const pendingFire = draft.fireIds.includes(r.id);
+          const btnLabel = isHired
+            ? (pendingFire ? "계약종료 취소" : "계약 종료")
+            : (pendingHire ? "채용 예약 취소" : `채용 예약 (온보딩 -${fmtMan(r.hireFee)})`);
+          return `
+            <div class="quest-card ${isHired ? "done" : ""}">
+              <div class="quest-head">
+                <span>${r.icon} ${r.name} · ${r.role}</span>
+                <span class="tag-badge ${r.empType === "정규직" ? "gold" : ""}">${r.empType}</span>
+              </div>
+              <div class="kv-line" style="font-size:12px;">
+                <span>기본 월급 / 4대보험 포함 회사 실부담</span>
+                <strong class="kv-neg">월 ${fmtMan(r.baseSalaryMonth)} / 실부담 ${fmtMan(r.monthlyCost)}</strong>
+              </div>
+              <div class="task-desc" style="margin-top:3px;">${r.perks}</div>
+              <div style="margin-top:7px;">
+                <button type="button" class="btn-pixel btn-sm ${isHired ? "btn-danger" : "btn-gold"}" data-hr="${r.id}">${btnLabel}</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        body.innerHTML = `
+          ${tabHtml}
+          <div class="rpg-section">
+            <div class="kv-line"><span>현재 월 인건비 총액 (매 4주 월급날 지급)</span><strong class="kv-neg">월 ${fmtMan(staffInfo.monthlyPayroll)}</strong></div>
+            <div class="kv-line"><span>다음 월급날 / 현재 월매출 페이스</span><strong>W${nextPayWeek} / ${fmtMan(E.getMonthlyRevenuePace(state))}</strong></div>
+            <div class="task-desc">정규직 1명당 월 275~352만 원의 현금이 4주마다 일괄 출금됩니다. 월매출 2,000만 전에는 알바·자동화로 버티는 게 안전합니다!</div>
+          </div>
+          ${staffHtml}
+        `;
+        body.querySelectorAll("[data-hr]").forEach((b) => {
+          b.onclick = () => {
+            A.tap();
+            const id = b.dataset.hr;
+            const isHired = state.hiredStaff.includes(id);
+            if (isHired) {
+              const i = draft.fireIds.indexOf(id);
+              if (i >= 0) draft.fireIds.splice(i, 1);
+              else draft.fireIds.push(id);
+            } else {
+              const i = draft.hireIds.indexOf(id);
+              if (i >= 0) draft.hireIds.splice(i, 1);
+              else draft.hireIds.push(id);
+            }
+            refreshAll();
+          };
+        });
+      } else {
         const statsHtml = E.STAT_DEFS.map((sd) => `
           <div class="stat-row">
             <div>
@@ -508,41 +731,8 @@
             }
           };
         });
-      } else {
-        const staffHtml = E.STAFF_ROSTER.map((r) => {
-          const isHired = state.hiredStaff.includes(r.id);
-          const pendingHire = draft.hireIds.includes(r.id);
-          const pendingFire = draft.fireIds.includes(r.id);
-          let btnLabel = isHired ? (pendingFire ? "해고 취소" : "계약 종료") : (pendingHire ? "채용 취소" : `채용 (-${fmtMan(r.hireFee)})`);
-          return `
-            <div class="quest-card ${isHired ? "done" : ""}">
-              <div class="quest-head"><span>${r.icon} ${r.name} · ${r.role}</span><span class="quest-reward">주급 ${fmtMan(r.salary)}</span></div>
-              <div class="task-desc">${r.desc}</div>
-              <div style="margin-top:6px;">
-                <button type="button" class="btn-pixel btn-sm ${isHired ? "btn-danger" : "btn-gold"}" data-hr="${r.id}">${btnLabel}</button>
-              </div>
-            </div>
-          `;
-        }).join("");
-        body.innerHTML = `${tabHtml}<div class="rpg-sec-title">채용하면 다음 주부터 오피스 책상에 출근합니다!</div>${staffHtml}`;
-        body.querySelectorAll("[data-hr]").forEach((b) => {
-          b.onclick = () => {
-            A.tap();
-            const id = b.dataset.hr;
-            const isHired = state.hiredStaff.includes(id);
-            if (isHired) {
-              const i = draft.fireIds.indexOf(id);
-              if (i >= 0) draft.fireIds.splice(i, 1);
-              else draft.fireIds.push(id);
-            } else {
-              const i = draft.hireIds.indexOf(id);
-              if (i >= 0) draft.hireIds.splice(i, 1);
-              else draft.hireIds.push(id);
-            }
-            refreshAll();
-          };
-        });
       }
+
       body.querySelectorAll("[data-sub]").forEach((b) => {
         b.onclick = () => { A.tap(); subTab = b.dataset.sub; renderSheetContent("hero"); };
       });
@@ -550,16 +740,27 @@
     }
 
     if (panel === "ledger") {
-      $("sheetTitle").textContent = "📒 경영 장부 & 타임머신";
+      $("sheetTitle").textContent = "📈 1인 기업 성장 대시보드 · 장부 · 회귀";
       const op = E.getOperatingProfit(state);
       const nw = E.computeNetWorth(state);
+      const stage = E.getCompanyStage(state);
+      const nextStage = E.COMPANY_STAGES.find((s) => s.stage === stage.stage + 1) || null;
+      const stagePct = nextStage ? Math.min(100, Math.round((stage.monthlyRev / nextStage.minMonthlyRev) * 100)) : 100;
+
       const rwBtns = state.snapshots
         .filter((s) => s.week < state.week)
         .slice(-6)
         .map((s) => `<button type="button" class="pill-choice" data-rw="${s.week}">W${s.week} (${fmtMan(s.cash)})</button>`)
         .join("");
 
-      const recentLogs = state.ledgerLog.slice(0, 12).map((l) => `
+      const msHtml = (state.milestones || []).slice(0, 10).map((m) => `
+        <div class="timeline-item">
+          <span class="timeline-wk">W${String(m.week).padStart(2, "0")}</span>
+          <div><strong>${m.icon} ${m.title}</strong><div class="task-desc">${m.detail}</div></div>
+        </div>
+      `).join("");
+
+      const recentLogs = state.ledgerLog.slice(0, 10).map((l) => `
         <div class="kv-line">
           <span>W${l.week} ${l.memo}</span>
           <strong class="${l.amount >= 0 ? "kv-pos" : "kv-neg"}">${fmtMan(l.amount, true)}</strong>
@@ -568,11 +769,23 @@
 
       body.innerHTML = `
         <div class="rpg-section">
+          <div class="rpg-sec-title"><span>🚀 ${stage.name}</span><span class="tag-badge gold">월매출 ${fmtMan(stage.monthlyRev)}</span></div>
+          <div class="xp-track" style="height:8px;"><div class="xp-fill" style="width:${stagePct}%"></div></div>
+          <div class="task-desc" style="margin-top:5px;">${nextStage ? `다음 성장 단계 · <b>${nextStage.name}</b> (목표 월매출 ${fmtMan(nextStage.minMonthlyRev)})` : "최고 단계 히든챔피언 달성!"}</div>
+          <div class="growth-chart-box">${buildGrowthSvg(state.history)}</div>
+        </div>
+
+        <div class="rpg-section">
           <div class="rpg-sec-title"><span>📊 핵심 재무 요약 (VAT 제외 손익)</span></div>
           <div class="kv-line"><span>순자산 / 기말 현금</span><strong>${fmtMan(nw)} / ${fmtMan(state.cash)}</strong></div>
-          <div class="kv-line"><span>누적 순매출 / 영업이익</span><strong class="${op >= 0 ? "kv-pos" : "kv-neg"}">${fmtMan(state.pnl.revenueNet)} / ${fmtMan(op, true)}</strong></div>
+          <div class="kv-line"><span>누적 순매출 (필터구독 ${fmtMan(state.pnl.filterRevNet || 0)})</span><strong>${fmtMan(state.pnl.revenueNet)}</strong></div>
+          <div class="kv-line"><span>누적 인건비 / 최종 영업이익</span><strong class="${op >= 0 ? "kv-pos" : "kv-neg"}">-${fmtMan(state.pnl.payroll || 0)} / ${fmtMan(op, true)}</strong></div>
           <div class="kv-line"><span>정산대기 미수금 / 누적 부가세</span><strong>${fmtMan(E.getReceivablesTotal(state))} / ${fmtMan(E.getVatPayable(state))}</strong></div>
-          <div class="kv-line"><span>누적 판매량 (B2C / B2B)</span><strong>${state.statsLog.soldTotal}개 (${state.statsLog.soldB2c} / ${state.statsLog.soldB2b})</strong></div>
+        </div>
+
+        <div class="rpg-section">
+          <div class="rpg-sec-title"><span>🏛️ ${state.hero.brand} 성장 연혁 타임라인</span></div>
+          ${msHtml || `<div class="task-desc">회사의 역사가 이곳에 기록됩니다.</div>`}
         </div>
 
         <div class="rpg-section">
@@ -597,7 +810,7 @@
             draft = makeDefaultDraft(state);
             E.saveGame(state);
             closeSheet();
-            world.spawnFloater(`⏪ W${state.week} 회귀!`, "#38BDF8");
+            world.spawnFloater(`⏪ W${state.week} 회귀!`, "#38BDF8", undefined, undefined, true);
             refreshAll();
           }
         };
@@ -609,6 +822,52 @@
         $("titleScreen").classList.remove("hidden");
       };
     }
+  }
+
+  // ---------- B2B 계약 제안서 직접 협상 모달 ----------
+
+  function openB2bOfferModal() {
+    const offer = state.pendingB2bOffer;
+    if (!offer) return;
+    A.quest();
+    const totalQty = offer.qtyPerWeek * offer.weeks;
+    const totalRev = totalQty * offer.unitPriceNet;
+    const negChance = Math.min(80, 42 + state.hero.stats.b2b * 8);
+
+    $("resultCard").innerHTML = `
+      <div class="result-title">🤝 B2B 대형 납품 제안 도착!</div>
+      <div class="rpg-section">
+        <div class="kv-line"><span>바이어</span><strong style="color:#7DD3FC;">${offer.buyerName}</strong></div>
+        <div class="kv-line"><span>납품 물량</span><strong>매주 ${offer.qtyPerWeek}개 × ${offer.weeks}주 (총 ${totalQty}개)</strong></div>
+        <div class="kv-line"><span>제안 도매단가 (VAT 제외)</span><strong>${offer.unitPriceNet.toLocaleString()}원/개</strong></div>
+        <div class="kv-line"><span>총 계약 규모 / 대금 정산</span><strong class="kv-pos">${fmtMan(totalRev)} · ${offer.lagWeeks}주 뒤 정산</strong></div>
+        <div class="task-desc" style="margin-top:6px;">현재 보유 재고(${state.stockInsp + state.stockUninsp}개)와 ${offer.lagWeeks}주 정산 시차를 고려해 CEO로서 직접 판단하세요!</div>
+      </div>
+      <button type="button" class="btn-pixel btn-primary-lg" id="btnB2bAccept" style="margin-bottom:7px;">🤝 조건 수락 (즉시 계약 체결 +90 XP)</button>
+      <button type="button" class="btn-pixel btn-gold" id="btnB2bNeg" style="width:100%;min-height:44px;margin-bottom:7px;">🗣️ 단가 +6% 인상 협상 시도 (성공률 ${negChance}%)</button>
+      <button type="button" class="btn-pixel btn-danger" id="btnB2bDecline" style="width:100%;min-height:42px;">❌ 현금·재고 보호를 위해 이번엔 거절</button>
+    `;
+    $("resultOverlay").classList.remove("hidden");
+
+    const finish = (dec) => {
+      const res = E.resolveB2bOffer(state, dec);
+      $("resultOverlay").classList.add("hidden");
+      if (res) {
+        if (res.accepted) {
+          A.quest();
+          world.celebrate("quest");
+          world.spawnFloater("🤝 B2B 계약!", "#A855F7", 160, 140, true);
+        } else {
+          A.tap();
+        }
+        showResultCard({ title: "🤝 B2B 협상 결과", lines: res.msgs, leveled: res.leveled });
+      }
+      draft = makeDefaultDraft(state);
+      refreshAll();
+    };
+    $("btnB2bAccept").onclick = () => finish("accept");
+    $("btnB2bNeg").onclick = () => finish("negotiate");
+    $("btnB2bDecline").onclick = () => finish("decline");
   }
 
   // ---------- 포켓몬식 위기 배틀 모달 ----------
@@ -704,6 +963,7 @@
       A.tap();
       $("resultOverlay").classList.add("hidden");
       if (state.pendingCrisis) openBattleModal();
+      else if (state.pendingB2bOffer) openB2bOfferModal();
       else if (state.status !== "RUNNING") openEndingModal();
     };
   }
@@ -713,7 +973,8 @@
     const nw = E.computeNetWorth(state);
     const op = E.getOperatingProfit(state);
     const job = E.getJobClass(state.hero.level);
-    const rank = isBankrupt ? "F (파산)" : nw >= 60_000_000 ? "S (전설의 총수)" : nw >= 40_000_000 ? "A (강소기업 CEO)" : nw >= 25_000_000 ? "B (생존 성공)" : "C (간신히 생존)";
+    const stage = E.getCompanyStage(state);
+    const rank = isBankrupt ? "F (파산)" : nw >= 90_000_000 ? "S (전설의 총수)" : nw >= 55_000_000 ? "A (강소기업 CEO)" : nw >= 30_000_000 ? "B (생존 성공)" : "C (간신히 생존)";
     const rwTarget = Math.max(0, state.week - 3);
     const canRw = state.snapshots.some((s) => s.week === rwTarget);
 
@@ -721,8 +982,9 @@
       <div class="result-title">${isBankrupt ? "💥 자금 경색 파산!" : "🏆 52주 1인 기업 생존 완주!"}</div>
       <div class="rpg-section">
         <div class="kv-line"><span>최종 등급 / 직업</span><strong style="color:#FACC15;">${rank} · Lv.${state.hero.level} ${job.title}</strong></div>
+        <div class="kv-line"><span>기업 성장 단계</span><strong>${stage.name}</strong></div>
         <div class="kv-line"><span>최종 순자산 / 기말 현금</span><strong>${fmtMan(nw)} / ${fmtMan(state.cash)}</strong></div>
-        <div class="kv-line"><span>누적 영업이익 / 미수금</span><strong>${fmtMan(op, true)} / ${fmtMan(E.getReceivablesTotal(state))}</strong></div>
+        <div class="kv-line"><span>누적 순매출 / 영업이익</span><strong>${fmtMan(state.pnl.revenueNet)} / ${fmtMan(op, true)}</strong></div>
         ${isBankrupt && state.bankruptReason ? `<div class="task-desc" style="color:#FCA5A5;margin-top:6px;">파산 원인 · W${state.bankruptReason.week} ${state.bankruptReason.cause} ${op > 0 ? "(흑자 도산!)" : ""}</div>` : ""}
       </div>
       ${isBankrupt && canRw ? `<button type="button" class="btn-pixel btn-gold" style="width:100%;min-height:46px;margin-bottom:8px;" id="btnEndRewind">⏪ 파산 3주 전(W${rwTarget})으로 타임머신 되감기</button>` : ""}
@@ -752,15 +1014,12 @@
     };
   }
 
-  // ---------- 이벤트 바인딩 ----------
-
   function bindEvents() {
     world = W.createWorld($("worldCanvas"), (station) => {
       if (!state || state.status !== "RUNNING") return;
       openSheet(station.panel);
     });
 
-    // D-Pad 터치 홀드 이동
     $("dpad").querySelectorAll(".dpad-btn").forEach((btn) => {
       const dir = btn.dataset.dir;
       if (dir === "act") {
@@ -775,7 +1034,6 @@
       btn.addEventListener("pointercancel", stop);
     });
 
-    // 키보드 WASD / 방향키도 지원 (데스크톱 플레이어용)
     const keyMap = { ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right" };
     window.addEventListener("keydown", (e) => {
       if (keyMap[e.code]) world.setDir(keyMap[e.code], true);
@@ -785,7 +1043,6 @@
       if (keyMap[e.code]) world.setDir(keyMap[e.code], false);
     });
 
-    // 하단 커맨드 버튼
     $("cmdBar").querySelectorAll("[data-panel]").forEach((btn) => {
       btn.onclick = () => {
         A.tap();
@@ -814,7 +1071,6 @@
       renderDialogue(false, true);
     };
 
-    // 대기 중 초상화 눈 깜빡임 생동감
     setInterval(() => {
       if (!state || dlgTyping || !dialogues.length) return;
       const d = dialogues[dlgIndex % dialogues.length];
@@ -825,6 +1081,7 @@
         S.drawPortrait($("portraitCanvas"), d.id, d.mood, job.tier, { talking: false, blink: false });
       }, 140);
     }, 3400);
+
     $("btnSoundToggle").onclick = () => {
       const m = A.toggleMute();
       $("btnSoundToggle").textContent = m ? "🔇" : "🔊";
@@ -832,17 +1089,16 @@
     $("btnHelpHint").onclick = () => {
       A.tap();
       showResultCard({
-        title: "🎮 사장님 키우기 RPG 조작 가이드",
+        title: "🎮 1인 기업 CEO 핵심 판단 가이드",
         lines: [
-          "도트 오피스의 책상·창고·스튜디오·CFO 존을 직접 탭하거나 좌하단 십자키로 캐릭터를 이동해 상호작용하세요.",
-          "업무·퀘스트를 수행하면 XP가 쌓여 레벨업하고, 직업 전직과 함께 사무실이 자취방 → 공유오피스 → 단독 사옥으로 진화합니다.",
-          "레벨업 스탯 포인트로 품질·마케팅·영업·시스템·재무 빌드를 자유롭게 키울 수 있습니다.",
-          "현금 절벽 경보가 뜨면 '발주·재무'에서 미수금 빠른정산(팩토링)이나 떨이 세일로 흑자 도산을 방어하세요!",
+          "1) 현실 월급제: 정규직 직원은 월 250~320만 원(4대보험 포함 275~352만)이 매 4주 월급날 일괄 출금됩니다. 초반에는 파트타임 알바나 자동화 ERP·AI 챗봇으로 버티는 전략이 핵심입니다.",
+          "2) 구축·투자: 매출·판매 여건이 갖춰지면 '구축·팀원'에서 자사몰(카본필터 정기구독)·라이브 스튜디오·2세대 Pro 신제품에 투자해 월매출을 6단계까지 끌어올리세요.",
+          "3) CEO 의사결정: 매주 경영 방침(균형/야근/긴축/프리미엄), 발주 결제조건(50/50 vs 선결제 -5%), 광고 채널 믹스, B2B 계약 수락·협상을 직접 판단합니다.",
+          "4) '성장·장부'에서 월환산 매출·순자산·현금 성장 그래프와 회사 연혁 타임라인, 타임머신 되감기를 언제든 확인할 수 있습니다.",
         ],
       });
     };
 
-    // ▶ 다음 주 실행 버튼
     $("btnNextWeek").onclick = () => {
       if (!state || state.status !== "RUNNING") return;
       closeSheet();
@@ -851,6 +1107,7 @@
 
       if (res.bankrupt) {
         A.bankrupt();
+        world.celebrate("danger");
         refreshAll();
         openEndingModal();
         return;
@@ -889,7 +1146,6 @@
   initTitleScreen();
   bindEvents();
 
-  // 안드로이드 크롬 단독 풀스크린 PWA 설치용 서비스워커 등록
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js").catch(() => {});

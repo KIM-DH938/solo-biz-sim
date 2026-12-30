@@ -77,6 +77,7 @@ window.BizSprites = (() => {
     cs_parttime: { H: "#EC4899", S: "#FDE2C8", E: "#0F172A", M: "#FB7185", C: "#F472B6", A: "#FCE7F3", P: "#334155", B: "#1E293B" },
     qa_inspector:{ H: "#EAB308", S: "#FCD5B5", E: "#0F172A", M: "#C26D53", C: "#16A34A", A: "#BBF7D0", P: "#1E293B", B: "#0F172A" },
     marketer:    { H: "#06B6D4", S: "#FDE2C8", E: "#0F172A", M: "#F472B6", C: "#0EA5E9", A: "#E0F2FE", P: "#1E293B", B: "#0F172A" },
+    ops_lead:    { H: "#1E293B", S: "#FCD5B5", E: "#0F172A", M: "#C26D53", C: "#7C3AED", A: "#FDE047", P: "#111827", B: "#090E1A" },
     courier:     { H: "#1D4ED8", S: "#F5C9A6", E: "#0F172A", M: "#C26D53", C: "#2563EB", A: "#FACC15", P: "#1E293B", B: "#0F172A" },
     copycat:     { H: "#111827", S: "#E5E7EB", E: "#EF4444", M: "#6B7280", C: "#374151", A: "#EF4444", P: "#111827", B: "#030712" },
     customer:    { H: "#DC2626", S: "#FCD5B5", E: "#7F1D1D", M: "#EF4444", C: "#991B1B", A: "#FCA5A5", P: "#374151", B: "#111827" },
