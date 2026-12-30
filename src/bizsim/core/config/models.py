@@ -113,6 +113,19 @@ class FinancingSpec:
 
 
 @dataclass(frozen=True)
+class StaffRoleSpec:
+    id: str
+    name: str
+    role_title: str
+    weekly_salary_net: int
+    hire_fee_net: int
+    bonus_qa_hours: float
+    bonus_cs_hours: float
+    bonus_marketing_hours: float
+    bonus_b2b_hours: float
+
+
+@dataclass(frozen=True)
 class ScenarioConfig:
     scenario_id: str
     horizon_weeks: int
@@ -126,6 +139,13 @@ class ScenarioConfig:
     time: TimeSpec
     negotiation_bounds: NegotiationBoundsSpec
     financing: FinancingSpec = FinancingSpec()
+    staff_catalog: tuple[StaffRoleSpec, ...] = ()
+
+    def get_staff_role(self, role_id: str) -> StaffRoleSpec | None:
+        for role in self.staff_catalog:
+            if role.id == role_id:
+                return role
+        return None
 
     def get_supplier(self, supplier_id: str) -> SupplierSpec | None:
         for supplier in self.suppliers:

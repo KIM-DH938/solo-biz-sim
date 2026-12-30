@@ -221,6 +221,7 @@ def state_to_dict(state: CompanyState) -> dict[str, Any]:
             for k, v in sorted(state.flags.items())
         },
         "history": [metrics_to_dict(m) for m in state.history],
+        "hired_staff": list(state.hired_staff),
         "next_po_seq": int(state.next_po_seq),
         "next_lot_seq": int(state.next_lot_seq),
         "next_flow_seq": int(state.next_flow_seq),
@@ -450,6 +451,7 @@ def state_from_dict(data: dict[str, Any]) -> CompanyState:
         event_stats=event_stats,
         flags=flags,
         history=history,
+        hired_staff=[str(s) for s in data.get("hired_staff", [])],
         next_po_seq=int(data["next_po_seq"]),
         next_lot_seq=int(data["next_lot_seq"]),
         next_flow_seq=int(data["next_flow_seq"]),
@@ -526,6 +528,8 @@ def action_to_dict(action: WeeklyAction) -> dict[str, Any]:
         ],
         "factoring_amount": int(action.factoring_amount),
         "promo_discount_pct": int(action.promo_discount_pct),
+        "hire_staff": list(action.hire_staff),
+        "fire_staff": list(action.fire_staff),
     }
 
 
@@ -566,6 +570,8 @@ def action_from_dict(data: dict[str, Any]) -> WeeklyAction:
         decisions=decs,
         factoring_amount=int(data.get("factoring_amount", 0)),
         promo_discount_pct=int(data.get("promo_discount_pct", 0)),
+        hire_staff=tuple(str(s) for s in data.get("hire_staff", [])),
+        fire_staff=tuple(str(s) for s in data.get("fire_staff", [])),
     )
 
 

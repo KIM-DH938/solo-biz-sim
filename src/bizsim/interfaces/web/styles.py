@@ -267,6 +267,40 @@ html, body, [class*="css"] {
     line-height: 1.4;
 }
 
+/* 업적·팀원·업무 카드 뱃지 */
+.wr-ach-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.35rem 0 0.75rem 0;
+}
+.wr-ach-badge {
+    padding: 0.2rem 0.5rem;
+    border-radius: 6px;
+    font-size: 0.73rem;
+    border: 1px solid #334155;
+    background: #0F172A;
+    color: #64748B;
+}
+.wr-ach-unlocked {
+    border-color: #FACC15;
+    background: rgba(250, 204, 21, 0.14);
+    color: #FEF08A;
+    font-weight: 600;
+}
+.wr-staff-card {
+    background: #0F172A;
+    border: 1px solid #24324D;
+    border-radius: 8px;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.4rem;
+    font-size: 0.8rem;
+}
+.wr-staff-hired {
+    border-color: #10B981;
+    background: rgba(16, 185, 129, 0.10);
+}
+
 /* 섹션 카드 타이틀 */
 .wr-section-title {
     font-size: 0.98rem;

@@ -6,6 +6,7 @@ import random
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from bizsim.core.errors import ActionValidationError
 from bizsim.core.state.company import RunStatus
@@ -23,6 +24,13 @@ from bizsim.interfaces.web.controller import (
     PostmortemVM,
     WebDashboardController,
 )
+from bizsim.interfaces.web.game_content import (
+    TASK_BY_ID,
+    TASK_DECK,
+    aggregate_tasks_to_hours,
+    recommended_default_tasks,
+)
+from bizsim.interfaces.web.pixel_office import render_pixel_office_html
 from bizsim.interfaces.web.styles import fmt_krw, fmt_krw_compact, status_korean
 
 _TIME_TASKS: tuple[tuple[str, str], ...] = (
@@ -327,7 +335,7 @@ def render_welcome_screen(controller: WebDashboardController) -> None:
             <div class="wr-subtitle">52주 턴제 자금흐름·빠른정산·공장 2원화·CFO 참모 실전 시뮬레이터 (v1.2)</div>
           </div>
           <div class="wr-pill-group">
-            <span class="wr-pill wr-pill-running">v1.2 MOBILE</span>
+            <span class="wr-pill wr-pill-running">v1.3 PIXEL</span>
           </div>
         </div>
         """,
@@ -415,7 +423,7 @@ def render_header(vm: CockpitVM) -> None:
           <div class="wr-pill-group">
             <span class="wr-pill {pill_cls}">{status_korean(vm.state.status.value)}</span>
             <span class="wr-pill">W{vm.current_week:02d} / {vm.horizon_weeks}</span>
-            <span class="wr-pill">v1.2</span>
+            <span class="wr-pill wr-pill-running">v1.3 PIXEL</span>
           </div>
         </div>
         """,
@@ -583,17 +591,104 @@ def render_pending_events(vm: CockpitVM) -> dict[str, str]:
     return selected
 
 
+def _apply_task_deck_preset(prefix: str, target_ids: list[str]) -> None:
+    """세부 업무 카드 체크박스 상태를 지정한 조합으로 일괄 반영한다."""
+    tset = set(target_ids)
+    for card in TASK_DECK:
+        st.session_state[f"task_{prefix}_{card.id}"] = card.id in tset
+
+
+def render_pixel_office_panel(
+    vm: CockpitVM,
+    active_stations: list[str],
+    preview_hired_staff: list[str],
+    ceo_bubble: str = "열일중!",
+) -> None:
+    """움직이는 도트 오피스 캔버스, 포켓몬풍 NPC 대화창, 사무실 성장 게이지 및 업적 배지를 렌더링한다."""
+    office = vm.office_tier
+    office_level = office.level if office is not None else 1
+    office_short_map = {1: "원룸창고", 2: "공유오피스", 3: "단독사옥"}
+    last_op = int(vm.last_report.get("operating_profit_week", 0)) if vm.last_report else 0
+    open_po_qty = sum(p.qty for p in vm.open_pos)
+
+    payload = {
+        "office_level": office_level,
+        "office_short": office_short_map.get(office_level, "OFFICE"),
+        "week": vm.current_week,
+        "season_label": vm.season_label,
+        "hired_staff": preview_hired_staff,
+        "inventory_units": vm.inventory_units,
+        "inventory_uninspected": vm.inventory_uninspected,
+        "has_cash_cliff": vm.has_cash_cliff,
+        "overdraft_used": vm.overdraft_used,
+        "cs_backlog": vm.cs_backlog,
+        "open_po_qty": open_po_qty,
+        "last_op_profit": last_op,
+        "active_stations": active_stations or ["desk"],
+        "ceo_bubble": ceo_bubble,
+        "dialogues": [
+            {
+                "speaker_id": d.speaker_id,
+                "speaker_name": d.speaker_name,
+                "speaker_role": d.speaker_role,
+                "mood": d.mood,
+                "text": d.text,
+            }
+            for d in vm.dialogues
+        ],
+    }
+    components.html(render_pixel_office_html(payload), height=320, scrolling=False)
+
+    if office is not None:
+        unlocked_cnt = sum(1 for a in vm.achievements if a.unlocked)
+        total_ach = len(vm.achievements)
+        st.progress(
+            min(1.0, max(0.0, office.progress_ratio)),
+            text=f"🏢 {office.name} · {office.next_goal_text}",
+        )
+        with st.expander(f"🏆 경영 업적 ({unlocked_cnt} / {total_ach} 달성) · 팀원 {len(vm.hired_staff_ids)}명", expanded=False):
+            ach_html = ['<div class="wr-ach-strip">']
+            for a in vm.achievements:
+                cls = "wr-ach-badge wr-ach-unlocked" if a.unlocked else "wr-ach-badge"
+                mark = "✓ " if a.unlocked else "🔒 "
+                ach_html.append(
+                    f'<span class="{cls}" title="{html.escape(a.desc)}">{mark}{a.icon} {html.escape(a.title)}</span>'
+                )
+            ach_html.append("</div>")
+            st.markdown("".join(ach_html), unsafe_allow_html=True)
+
+
 def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> None:
-    """메인 1-Screen Cockpit(KPI, 이벤트, 현금 절벽 차트, 의사결정 입력 패널, 전주 브리핑)을 렌더링한다."""
+    """메인 1-Screen Cockpit(도트 오피스, KPI, 이벤트, 세부 업무 카드, 팀원 채용, 현금 절벽 차트)을 렌더링한다."""
+    # 1. 도트 오피스 프리뷰용 현재 선택 업무/팀원 상태 선읽기
+    wk_prefix = f"{vm.run_id}_w{vm.next_week}"
+    preview_stations: list[str] = []
+    preview_bubble = "열일중!"
+    for card in TASK_DECK:
+        if st.session_state.get(f"task_{wk_prefix}_{card.id}", False):
+            if card.station not in preview_stations:
+                preview_stations.append(card.station)
+            preview_bubble = card.bubble
+    preview_hired = list(vm.hired_staff_ids)
+    for role in vm.staff_roles:
+        h_key = f"hr_{wk_prefix}_{role.role_id}"
+        if h_key in st.session_state:
+            want_hired = bool(st.session_state[h_key])
+            if want_hired and role.role_id not in preview_hired:
+                preview_hired.append(role.role_id)
+            elif not want_hired and role.role_id in preview_hired:
+                preview_hired.remove(role.role_id)
+
+    render_pixel_office_panel(vm, preview_stations, preview_hired, ceo_bubble=preview_bubble)
     render_kpi_strip(vm)
 
     if vm.state.status != RunStatus.RUNNING:
-        st.info("이미 종료된 게임입니다. '최종 사후 분석 & BalancedBot 맞대결' 탭에서 결과를 확인하거나 타임머신으로 되감아 보세요.")
+        st.info("이미 종료된 게임입니다. '최종 분석 & AI 맞대결' 탭에서 결과를 확인하거나 타임머신으로 되감아 보세요.")
         return
 
     selected_decisions = render_pending_events(vm)
 
-    left_col, right_col = st.columns([1.3, 1.0], gap="large")
+    left_col, right_col = st.columns([1.22, 1.08], gap="large")
 
     with right_col:
         st.markdown(f'<div class="wr-section-title">🎛️ W{vm.next_week:02d} 주간 의사결정</div>', unsafe_allow_html=True)
@@ -725,13 +820,25 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
                             args=(fac_key, famt),
                         )
 
-        # 주 50시간 배분 슬라이더 (필수 운영 & 전주 백로그 CS 강제 차감 잠금)
+        # 세부 회사 업무 카드 보드 (실제 1인 기업 할 일 선택 -> 5대 시간 카테고리 자동 집계)
         tb = vm.time_budget
-        st.markdown("#### ⏱️ 주간 50시간 배분")
+        st.markdown("#### 📋 이번 주 대표 할 일 보드 (업무 카드 선택)")
         auto_next = (
-            f"다음 Lv.{tb.automation_level + 1}까지 {max(0.0, tb.next_automation_threshold - tb.automation_hours_cum):.0f}h"
+            f"자동화 Lv.{tb.automation_level + 1}까지 {max(0.0, tb.next_automation_threshold - tb.automation_hours_cum):.0f}h"
             if tb.next_automation_threshold is not None
             else "자동화 최고 레벨"
+        )
+        staff_bonus_parts: list[str] = []
+        if vm.staff_bonus_cs > 0:
+            staff_bonus_parts.append(f"지수 CS +{vm.staff_bonus_cs:.0f}h")
+        if vm.staff_bonus_qa > 0:
+            staff_bonus_parts.append(f"철수 QA +{vm.staff_bonus_qa:.0f}h")
+        if vm.staff_bonus_mkt > 0:
+            staff_bonus_parts.append(f"유진 마케팅 +{vm.staff_bonus_mkt:.0f}h/B2B +{vm.staff_bonus_b2b:.0f}h")
+        staff_bonus_html = (
+            f"<div class='wr-lock-row' style='color:#6EE7B7;'><span>👥 팀원 자동 지원</span><span class='wr-mono'>{' · '.join(staff_bonus_parts)}</span></div>"
+            if staff_bonus_parts
+            else ""
         )
         st.markdown(
             f"""
@@ -739,94 +846,152 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
               <div class="wr-lock-row"><span>총 가용 시간</span><span class="wr-mono"><b>{tb.hours_total:.1f}h</b></span></div>
               <div class="wr-lock-row"><span>🔒 고정 운영 (자동화 Lv.{tb.automation_level} · {tb.automation_saving_rate*100:.0f}% 절감)</span><span class="wr-mono">-{tb.forced_ops_hours:.1f}h</span></div>
               <div class="wr-lock-row"><span>🔒 CS 백로그({vm.cs_backlog}건) 강제 차감</span><span class="wr-mono">-{tb.forced_cs_locked}h (필요 {tb.forced_cs_hours:.1f}h)</span></div>
+              {staff_bonus_html}
               <div class="wr-lock-row" style="border-top:1px solid #24324D; margin-top:4px; padding-top:4px; color:#38BDF8;">
-                <span><b>남은 자유 배분 가능 시간</b></span><span class="wr-mono"><b>{tb.free_hours}h</b></span>
+                <span><b>이번 주 업무 카드 배분 가능 시간</b></span><span class="wr-mono"><b>{tb.free_hours}h</b></span>
               </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-        slider_keys = [f"t_{wk_prefix}_{tkey}" for tkey, _ in _TIME_TASKS]
-        if slider_keys[0] not in st.session_state:
-            qa_default = min(tb.free_hours, 10 if vm.inventory_uninspected > 0 else 0)
-            rem0 = max(0, tb.free_hours - qa_default)
-            auto_default = min(rem0, 10 if tb.next_automation_threshold is not None else 0)
-            rem1 = max(0, rem0 - auto_default)
-            mkt_default = int(rem1 * 0.6)
-            b2b_default = rem1 - mkt_default
-            _apply_time_preset(
-                slider_keys,
-                [qa_default, 0, mkt_default, b2b_default, auto_default],
-                tb.free_hours,
+        # 주차 첫 진입 시 상황에 맞는 추천 업무 카드 자동 세팅
+        task_init_key = f"task_init_{wk_prefix}"
+        rec_ids = recommended_default_tasks(
+            free_hours=tb.free_hours,
+            uninspected_qty=vm.inventory_uninspected,
+            cs_backlog=vm.cs_backlog,
+            automation_level=tb.automation_level,
+        )
+        if task_init_key not in st.session_state:
+            _apply_task_deck_preset(wk_prefix, rec_ids)
+            st.session_state[task_init_key] = True
+
+        tb1, tb2 = st.columns(2)
+        with tb1:
+            st.button(
+                "✨ 상황별 추천 스케줄",
+                width="stretch",
+                key=f"preset_rec_{wk_prefix}",
+                on_click=_apply_task_deck_preset,
+                args=(wk_prefix, rec_ids),
+            )
+        with tb2:
+            st.button(
+                "🧹 업무 전부 해제",
+                width="stretch",
+                key=f"preset_clear_{wk_prefix}",
+                on_click=_apply_task_deck_preset,
+                args=(wk_prefix, []),
             )
 
-        b1, b2, b3 = st.columns(3)
-        with b1:
-            st.button(
-                "균형 배분",
-                width="stretch",
-                key=f"preset_bal_{wk_prefix}",
-                on_click=_apply_time_preset,
-                args=(
-                    slider_keys,
-                    [
-                        min(10, tb.free_hours),
-                        2 if vm.cs_backlog > 0 else 0,
-                        int(tb.free_hours * 0.4),
-                        int(tb.free_hours * 0.25),
-                        min(10, tb.free_hours),
-                    ],
-                    tb.free_hours,
-                ),
-            )
-        with b2:
-            st.button(
-                "QA·자동화",
-                width="stretch",
-                key=f"preset_qa_{wk_prefix}",
-                on_click=_apply_time_preset,
-                args=(
-                    slider_keys,
-                    [int(tb.free_hours * 0.45), 2 if vm.cs_backlog > 0 else 0, int(tb.free_hours * 0.2), 0, int(tb.free_hours * 0.35)],
-                    tb.free_hours,
-                ),
-            )
-        with b3:
-            st.button(
-                "초기화",
-                width="stretch",
-                key=f"preset_zero_{wk_prefix}",
-                on_click=_apply_time_preset,
-                args=(slider_keys, [0, 0, 0, 0, 0], tb.free_hours),
-            )
+        # 현재 선택된 카드 합산 시간 계산 (초과 방지용)
+        currently_checked = [
+            c.id for c in TASK_DECK if st.session_state.get(f"task_{wk_prefix}_{c.id}", False)
+        ]
+        used_by_cards = sum(TASK_BY_ID[cid].hours for cid in currently_checked)
+        rem_for_cards = max(0, tb.free_hours - used_by_cards)
 
-        allocated_map: dict[str, int] = {}
-        for (tkey, tlabel), skey in zip(_TIME_TASKS, slider_keys):
-            if tb.free_hours <= 0:
-                st.number_input(tlabel, min_value=0, max_value=0, value=0, disabled=True, key=f"{skey}_ro")
-                allocated_map[tkey] = 0
-            else:
-                if int(st.session_state.get(skey, 0)) > tb.free_hours:
-                    st.session_state[skey] = tb.free_hours
-                allocated_map[tkey] = int(
-                    st.slider(
-                        tlabel,
-                        min_value=0,
-                        max_value=tb.free_hours,
-                        step=1,
-                        key=skey,
-                        on_change=_clamp_time_slider,
-                        args=(skey, slider_keys, tb.free_hours),
+        # 부서별로 세부 업무 카드 표시
+        dept_order = ("품질·생산실", "CS·고객실", "마케팅 스튜디오", "B2B 영업실", "자동화·경영실")
+        selected_task_ids: list[str] = []
+        for dept_name in dept_order:
+            dept_cards = [c for c in TASK_DECK if c.dept == dept_name]
+            st.caption(f"**{dept_name}**")
+            dcols = st.columns(2)
+            for idx, card in enumerate(dept_cards):
+                tkey = f"task_{wk_prefix}_{card.id}"
+                is_checked = bool(st.session_state.get(tkey, False))
+                too_heavy = (not is_checked) and (card.hours > rem_for_cards)
+                with dcols[idx % 2]:
+                    checked = st.checkbox(
+                        f"{card.icon} {card.title} ({card.hours}h)",
+                        key=tkey,
+                        disabled=too_heavy,
+                        help=card.subtitle,
                     )
-                )
+                    if checked:
+                        selected_task_ids.append(card.id)
+
+        allocated_map = aggregate_tasks_to_hours(selected_task_ids)
+
+        # 고급 사용자용 직접 슬라이더 미세 조정 옵션
+        manual_key = f"manual_time_{wk_prefix}"
+        with st.expander("🎛️ 고급 · 시간 직접 미세 조정 (슬라이더)", expanded=False):
+            use_manual = st.toggle("업무 카드 대신 슬라이더 직접 배분 사용", value=False, key=manual_key)
+            if use_manual:
+                slider_keys = [f"t_{wk_prefix}_{tkey}" for tkey, _ in _TIME_TASKS]
+                if slider_keys[0] not in st.session_state:
+                    _apply_time_preset(
+                        slider_keys,
+                        [
+                            allocated_map["qa"],
+                            allocated_map["cs_extra"],
+                            allocated_map["marketing"],
+                            allocated_map["b2b"],
+                            allocated_map["automation"],
+                        ],
+                        tb.free_hours,
+                    )
+                manual_map: dict[str, int] = {}
+                for (tkey, tlabel), skey in zip(_TIME_TASKS, slider_keys):
+                    if tb.free_hours <= 0:
+                        st.number_input(tlabel, min_value=0, max_value=0, value=0, disabled=True, key=f"{skey}_ro")
+                        manual_map[tkey] = 0
+                    else:
+                        if int(st.session_state.get(skey, 0)) > tb.free_hours:
+                            st.session_state[skey] = tb.free_hours
+                        manual_map[tkey] = int(
+                            st.slider(
+                                tlabel,
+                                min_value=0,
+                                max_value=tb.free_hours,
+                                step=1,
+                                key=skey,
+                                on_change=_clamp_time_slider,
+                                args=(skey, slider_keys, tb.free_hours),
+                            )
+                        )
+                allocated_map = manual_map
 
         used_free = sum(allocated_map.values())
         rem_free = max(0, tb.free_hours - used_free)
         st.progress(
             min(1.0, used_free / tb.free_hours) if tb.free_hours > 0 else 1.0,
-            text=f"배분 {used_free}h / {tb.free_hours}h (잔여 {rem_free}h · {auto_next})",
+            text=f"업무 배분 {used_free}h / {tb.free_hours}h (잔여 {rem_free}h · {auto_next})",
         )
+
+        # 👥 팀원 채용·관리 데스크 (HR)
+        hire_list: list[str] = []
+        fire_list: list[str] = []
+        if vm.staff_roles:
+            st.markdown(f"#### 👥 팀원 채용 · 인사 관리 (현재 주급 합계 {fmt_krw(vm.weekly_payroll_total)})")
+            role_icons = {"cs_parttime": "🎧", "qa_inspector": "🔍", "marketer": "🎬"}
+            for role in vm.staff_roles:
+                ricon = role_icons.get(role.role_id, "👤")
+                h_key = f"hr_{wk_prefix}_{role.role_id}"
+                if h_key not in st.session_state:
+                    st.session_state[h_key] = role.is_hired
+                st_cls = "wr-staff-card wr-staff-hired" if role.is_hired else "wr-staff-card"
+                badge = "재직 중" if role.is_hired else f"채용비 {role.hire_fee_net // 10000:,}만"
+                st.markdown(
+                    f"""
+                    <div class="{st_cls}">
+                      <b>{ricon} {html.escape(role.name)} · {html.escape(role.role_title)}</b>
+                      <span class="wr-tag {'wr-tag-ok' if role.is_hired else ''}" style="float:right;">{badge}</span><br/>
+                      <span style="color:#94A3B8;">주급 {role.weekly_salary_net:,}원 · 자동 지원: <b style="color:#6EE7B7;">{html.escape(role.bonus_summary)}</b></span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                want_hired = st.checkbox(
+                    f"{role.name} ({'재직 유지 — 해제 시 계약 종료' if role.is_hired else '이번 주 채용하기'})",
+                    key=h_key,
+                )
+                if want_hired and not role.is_hired:
+                    hire_list.append(role.role_id)
+                elif not want_hired and role.is_hired:
+                    fire_list.append(role.role_id)
 
         horizon_weeks = int(st.session_state.get("forecast_horizon_weeks", 8))
         eval_res: DraftActionEvaluation = controller.evaluate_draft_action(
@@ -844,6 +1009,8 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
             supplier_id=selected_sup_id,
             factoring_amount=factoring_val,
             promo_discount_pct=promo_pct,
+            hire_staff=tuple(hire_list),
+            fire_staff=tuple(fire_list),
         )
 
         if eval_res.po_estimate is not None:

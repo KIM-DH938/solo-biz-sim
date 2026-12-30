@@ -27,6 +27,10 @@ def forecast_cash_flows(
             else (state.automation.weekly_subscription_net, 0)
         )
         weekly_fixed_gross += sub_gross
+    for role_id in state.hired_staff:
+        role = config.scenario.get_staff_role(role_id)
+        if role is not None and role.weekly_salary_net > 0:
+            weekly_fixed_gross += role.weekly_salary_net
 
     running_cash = state.ledger.cash
     vat_paid = False

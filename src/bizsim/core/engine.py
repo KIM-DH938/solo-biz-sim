@@ -225,8 +225,9 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
                 f"미수금 빠른정산 {fac_gross:,}원 조기 현금화 완료 (수수료 {fac_fee:,}원 차감)."
             )
 
-    # S3: 강제 출금 (① 고정비/구독료 ② 배송비 등 만기 지급금 ③ PO 잔금 ④ 반기 부가세 ⑤ 마이너스 한도 이자)
+    # S3: 강제 출금 (① 고정비/구독료 ② 팀원 급여 ③ 배송비 등 만기 지급금 ④ PO 잔금 ⑤ 반기 부가세 ⑥ 마이너스 이자)
     cashflow.apply_fixed_costs(s, week, config)
+    cashflow.apply_staff_payroll(s, week, config)
     cashflow.settle_due_mandatory_outflows(s, week, exclude_types=(EntryType.PO_BALANCE,))
     cashflow.settle_due_mandatory_outflows(s, week, include_only_types=(EntryType.PO_BALANCE,))
     tax.settle_vat_if_due(s, week, config)
@@ -305,9 +306,14 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
     _, po_warnings = procurement.create_purchase_orders(s, week, action.purchase_orders, config)
     warnings.extend(po_warnings)
 
-    # S6d: 광고비 집행 (품절 자동중지 / 잔액 부족 축소)
+    # S6d: 광고비 집행 (품절 자동중지 / 잔액 부족 축소) & S6e: 팀원 채용·해고
     ad_res = marketing.execute_ad_spend(s, week, action.ad_budget, config)
     warnings.extend(ad_res.warnings)
+    if action.hire_staff or action.fire_staff:
+        staff_warnings = cashflow.apply_staff_changes(
+            s, week, action.hire_staff, action.fire_staff, config
+        )
+        warnings.extend(staff_warnings)
 
     # B2 재확인
     if cashflow.check_bankruptcy(s, week, "S6_DECISION", config):
@@ -333,15 +339,16 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
             narrative_requests=[],
         )
 
-    # S7: 시간 예산 확정 (강제 운영·CS 차감 및 비례/우선순위 감액)
+    # S7: 시간 예산 확정 (강제 운영·CS 차감 및 비례/우선순위 감액 + 팀원 보너스 시간)
     time_delta = modifiers.effective_value(s, "time.weekly_hours_delta", 0.0, config)
     tb = time_budget.resolve_time_allocation(s, action.time, time_delta, config)
+    staff_qa, staff_cs, staff_mkt, staff_b2b = time_budget.compute_staff_bonus_hours(s, config)
 
     # S8: 품질 검수
-    quality.run_qa_inspection(s, week, tb.effective.qa, config)
+    quality.run_qa_inspection(s, week, tb.effective.qa + staff_qa, config)
 
     # S9: 마케팅·수요·B2B 연산 (재고 떨이 프로모션 일시 할인 반영)
-    mkt = marketing.update_marketing_state(s, ad_res.ad_spend_net, tb.effective.marketing, config)
+    mkt = marketing.update_marketing_state(s, ad_res.ad_spend_net, tb.effective.marketing + staff_mkt, config)
     saved_base_price = s.price
     promo_cfg = config.balance.promotion
     promo_pct = action.promo_discount_pct if (promo_cfg.enabled and action.promo_discount_pct > 0) else 0
@@ -374,7 +381,7 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
         rng=rng,
         config=config,
     )
-    b2b.update_b2b_pipeline(s, week, tb.effective.b2b, rng, config)
+    b2b.update_b2b_pipeline(s, week, tb.effective.b2b + staff_b2b, rng, config)
 
     # S10: 재고 배분 및 FIFO 출고 → 매출·미수금·부가세·수수료·3PL 물류비 기장
     plan = sales.plan_fulfillment(s, week, dem_bd.final_demand, config)
@@ -419,7 +426,7 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
         state=s,
         sold_total=sold_total,
         defects_shipped=defects_shipped,
-        cs_hours_effective=tb.effective.cs,
+        cs_hours_effective=tb.effective.cs + staff_cs,
         cs_ticket_mult=cs_mult,
         config=config,
     )

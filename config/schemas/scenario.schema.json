@@ -170,6 +170,28 @@
         "factoring_max_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
         "overdraft_weekly_interest_rate": { "type": "number", "minimum": 0, "maximum": 0.2 }
       }
+    },
+    "staff_catalog": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "name", "role_title", "weekly_salary_net", "hire_fee_net",
+          "bonus_qa_hours", "bonus_cs_hours", "bonus_marketing_hours", "bonus_b2b_hours"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "role_title": { "type": "string", "minLength": 1 },
+          "weekly_salary_net": { "type": "integer", "minimum": 0 },
+          "hire_fee_net": { "type": "integer", "minimum": 0 },
+          "bonus_qa_hours": { "type": "number", "minimum": 0 },
+          "bonus_cs_hours": { "type": "number", "minimum": 0 },
+          "bonus_marketing_hours": { "type": "number", "minimum": 0 },
+          "bonus_b2b_hours": { "type": "number", "minimum": 0 }
+        }
+      }
     }
   }
 }

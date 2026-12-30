@@ -94,5 +94,40 @@
     "factoring_fee_rate": 0.04,
     "factoring_max_ratio": 0.80,
     "overdraft_weekly_interest_rate": 0.0045
-  }
+  },
+  "staff_catalog": [
+    {
+      "id": "cs_parttime",
+      "name": "지수",
+      "role_title": "CS 전담 알바",
+      "weekly_salary_net": 280000,
+      "hire_fee_net": 150000,
+      "bonus_qa_hours": 0.0,
+      "bonus_cs_hours": 10.0,
+      "bonus_marketing_hours": 0.0,
+      "bonus_b2b_hours": 0.0
+    },
+    {
+      "id": "qa_inspector",
+      "name": "철수",
+      "role_title": "품질 검수원",
+      "weekly_salary_net": 320000,
+      "hire_fee_net": 200000,
+      "bonus_qa_hours": 10.0,
+      "bonus_cs_hours": 0.0,
+      "bonus_marketing_hours": 0.0,
+      "bonus_b2b_hours": 0.0
+    },
+    {
+      "id": "marketer",
+      "name": "유진",
+      "role_title": "콘텐츠 마케터",
+      "weekly_salary_net": 380000,
+      "hire_fee_net": 250000,
+      "bonus_qa_hours": 0.0,
+      "bonus_cs_hours": 0.0,
+      "bonus_marketing_hours": 10.0,
+      "bonus_b2b_hours": 3.0
+    }
+  ]
 }

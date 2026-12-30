@@ -136,6 +136,20 @@ def validate_action(
         _, _, _, dep_amt, _, _, _ = procurement.estimate_po_amounts(supplier, req.qty, config, neg_cost)
         total_po_deposit += dep_amt
 
+    # V04b: 팀원 채용·해고 유효성 및 채용비 합산
+    total_hire_fee = 0
+    for rid in action.fire_staff:
+        if rid not in state.hired_staff:
+            issues.append(ValidationIssue("V04", "fire_staff", f"재직 중이 아닌 팀원은 계약 종료할 수 없습니다: {rid}"))
+    for rid in action.hire_staff:
+        role = config.scenario.get_staff_role(rid)
+        if role is None:
+            issues.append(ValidationIssue("V04", "hire_staff", f"존재하지 않는 팀원 역할입니다: {rid}"))
+        elif rid in state.hired_staff and rid not in action.fire_staff:
+            issues.append(ValidationIssue("V04", "hire_staff", f"이미 재직 중인 팀원입니다: {role.name}"))
+        else:
+            total_hire_fee += role.hire_fee_net
+
     # V06 & V06B(D2): 미결 이벤트 선택지 검증
     dp_map = {dp.instance_id: dp for dp in preview.pending_decisions}
     seen_instances: list[str] = []
@@ -202,7 +216,7 @@ def validate_action(
         if (preview.sellable_stock_after_arrival == 0 and config.balance.ads.auto_pause_on_stockout)
         else max(0, action.ad_budget)
     )
-    voluntary_total = total_po_deposit + effective_ad
+    voluntary_total = total_po_deposit + effective_ad + total_hire_fee
     will_survive_s3 = (preview.cash_after_mandatory + factoring_net_in) >= config.scenario.bankruptcy.threshold
     if voluntary_total > 0 and will_survive_s3:
         cash_available = preview.cash_after_mandatory + factoring_net_in + decision_cash_delta
@@ -213,7 +227,7 @@ def validate_action(
                     "V05",
                     "voluntary_outflow",
                     (
-                        f"자발적 지출 합계(선금 {total_po_deposit:,}원 + 광고 {effective_ad:,}원 = {voluntary_total:,}원)가 "
+                        f"자발적 지출 합계(선금 {total_po_deposit:,}원 + 광고 {effective_ad:,}원 + 채용비 {total_hire_fee:,}원 = {voluntary_total:,}원)가 "
                         f"가용 여력({cash_available - threshold:,}원)을 초과합니다."
                     ),
                 )

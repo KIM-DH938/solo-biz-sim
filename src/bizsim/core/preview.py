@@ -39,6 +39,7 @@ def preview_week(state: CompanyState, config: Config) -> WeekPreview:
     # S3: 확정 강제 출금
     before_s3 = len(sim.ledger.week_entries)
     cashflow.apply_fixed_costs(sim, next_week, config)
+    cashflow.apply_staff_payroll(sim, next_week, config)
     cashflow.settle_due_mandatory_outflows(sim, next_week, exclude_types=(EntryType.PO_BALANCE,))
     cashflow.settle_due_mandatory_outflows(sim, next_week, include_only_types=(EntryType.PO_BALANCE,))
     tax.settle_vat_if_due(sim, next_week, config)
@@ -168,8 +169,9 @@ def preview_action_impact(
     cashflow.settle_due_inflows(sim, next_week)
     fac_gross, fac_fee, fac_net = cashflow.apply_factoring(sim, next_week, action.factoring_amount, config)
 
-    # S3 강제 출금 + 마이너스 한도 이자
+    # S3 강제 출금 + 팀원 급여 + 마이너스 한도 이자
     cashflow.apply_fixed_costs(sim, next_week, config)
+    cashflow.apply_staff_payroll(sim, next_week, config)
     cashflow.settle_due_mandatory_outflows(sim, next_week, exclude_types=(EntryType.PO_BALANCE,))
     cashflow.settle_due_mandatory_outflows(sim, next_week, include_only_types=(EntryType.PO_BALANCE,))
     tax.settle_vat_if_due(sim, next_week, config)
@@ -219,9 +221,10 @@ def preview_action_impact(
         promo_demand_mult = 1.0 + promo_cfg.demand_boost_per_10pct * (promo_pct / 10.0)
     effective_price = sim.price
 
-    # S6c 발주 선금/잔금 스케줄 반영 & S6d 광고 집행
+    # S6c 발주 선금/잔금 스케줄 반영, S6d 광고 집행 및 팀원 채용/해고
     procurement.create_purchase_orders(sim, next_week, action.purchase_orders, config)
     ad_res = marketing.execute_ad_spend(sim, next_week, action.ad_budget, config)
+    cashflow.apply_staff_changes(sim, next_week, action.hire_staff, action.fire_staff, config)
     projected_cash_after_voluntary = sim.ledger.cash
 
     # 당주 이후(next_week+1 .. horizon) 궤적 산출 (next_week 확정 잔고 + 이후 스케줄)
@@ -232,15 +235,17 @@ def preview_action_impact(
         if len(simulated_forecast) < n_weeks:
             simulated_forecast.append((w, bal))
 
-    # S7 시간 및 QA 예상 검수량
+    # S7 시간 및 QA 예상 검수량 (팀원 보너스 시간 반영)
     time_delta = modifiers.effective_value(sim, "time.weekly_hours_delta", 0.0, config)
     tb = time_budget.resolve_time_allocation(sim, action.time, time_delta, config)
+    staff_qa, _, staff_mkt, _ = time_budget.compute_staff_bonus_hours(sim, config)
     qa_h_per_unit = config.balance.quality.qa_hours_per_unit
-    qa_capacity = units(tb.effective.qa / qa_h_per_unit) if (tb.effective.qa > 0.0 and qa_h_per_unit > 0.0) else 0
+    total_qa_h = tb.effective.qa + staff_qa
+    qa_capacity = units(total_qa_h / qa_h_per_unit) if (total_qa_h > 0.0 and qa_h_per_unit > 0.0) else 0
     qa_expected_inspected = min(uninspected_after_arrival, qa_capacity)
 
     # S9 마케팅 및 기대 B2C 수요(노이즈 없는 기대값 expected_lambda 기준)
-    mkt = marketing.update_marketing_state(sim, ad_res.ad_spend_net, tb.effective.marketing, config)
+    mkt = marketing.update_marketing_state(sim, ad_res.ad_spend_net, tb.effective.marketing + staff_mkt, config)
     demand_mult = modifiers.effective_value(sim, "demand.mult", 1.0, config) * promo_demand_mult
     elasticity_mult = modifiers.effective_value(sim, "demand.elasticity_mult", 1.0, config)
     comp_count = modifiers.effective_value(

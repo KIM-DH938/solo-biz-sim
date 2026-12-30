@@ -39,7 +39,15 @@ from bizsim.core.state.report import (
     WeekResult,
 )
 from bizsim.core.state.serde import action_from_dict, action_to_dict
-from bizsim.core.systems import procurement, tax
+from bizsim.core.systems import procurement, tax, time_budget
+from bizsim.interfaces.web.game_content import (
+    AchievementBadge,
+    NpcDialogue,
+    OfficeTierInfo,
+    build_npc_dialogues,
+    evaluate_achievements,
+    evaluate_office_tier,
+)
 from bizsim.services.batch_runner import BotSeedOutcome, run_batch
 from bizsim.services.bots import BalancedBot
 from bizsim.services.config_io import default_config_dir, load_config_from_dir
@@ -165,6 +173,21 @@ class SupplierOptionVM:
     lead_time_weeks: int
     base_defect_rate: float
     deposit_ratio: float
+
+
+@dataclass(frozen=True)
+class StaffRoleVM:
+    role_id: str
+    name: str
+    role_title: str
+    weekly_salary_net: int
+    hire_fee_net: int
+    bonus_qa_hours: float
+    bonus_cs_hours: float
+    bonus_marketing_hours: float
+    bonus_b2b_hours: float
+    bonus_summary: str
+    is_hired: bool
 
 
 @dataclass(frozen=True)
@@ -300,6 +323,16 @@ class CockpitVM:
     promotion_enabled: bool = False
     promo_discounts: tuple[int, ...] = (0,)
     suppliers: tuple[SupplierOptionVM, ...] = ()
+    office_tier: OfficeTierInfo | None = None
+    achievements: tuple[AchievementBadge, ...] = ()
+    dialogues: tuple[NpcDialogue, ...] = ()
+    staff_roles: tuple[StaffRoleVM, ...] = ()
+    hired_staff_ids: tuple[str, ...] = ()
+    weekly_payroll_total: int = 0
+    staff_bonus_qa: float = 0.0
+    staff_bonus_cs: float = 0.0
+    staff_bonus_mkt: float = 0.0
+    staff_bonus_b2b: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -809,6 +842,11 @@ class WebDashboardController:
         reports = self.repo.load_reports(run_id)
         last_report = reports[-1] if reports else None
         rewind_weeks = tuple(range(0, state.week)) if state.week > 0 else ()
+        ledger = self.repo.load_ledger(run_id)
+        sold_total = sum(
+            int((r.get("sales") or {}).get("b2c_sold", 0)) + int((r.get("sales") or {}).get("b2b_shipped", 0))
+            for r in reports
+        )
 
         threshold = config.scenario.bankruptcy.threshold
         fin = config.scenario.financing
@@ -824,6 +862,54 @@ class WebDashboardController:
                 deposit_ratio=s.deposit_ratio,
             )
             for s in config.scenario.suppliers
+        )
+
+        staff_vms: list[StaffRoleVM] = []
+        weekly_payroll = 0
+        for role in config.scenario.staff_catalog:
+            is_hired = role.id in state.hired_staff
+            if is_hired:
+                weekly_payroll += role.weekly_salary_net
+            b_parts: list[str] = []
+            if role.bonus_qa_hours > 0:
+                b_parts.append(f"QA +{role.bonus_qa_hours:.0f}h")
+            if role.bonus_cs_hours > 0:
+                b_parts.append(f"CS +{role.bonus_cs_hours:.0f}h")
+            if role.bonus_marketing_hours > 0:
+                b_parts.append(f"마케팅 +{role.bonus_marketing_hours:.0f}h")
+            if role.bonus_b2b_hours > 0:
+                b_parts.append(f"B2B +{role.bonus_b2b_hours:.0f}h")
+            staff_vms.append(
+                StaffRoleVM(
+                    role_id=role.id,
+                    name=role.name,
+                    role_title=role.role_title,
+                    weekly_salary_net=role.weekly_salary_net,
+                    hire_fee_net=role.hire_fee_net,
+                    bonus_qa_hours=role.bonus_qa_hours,
+                    bonus_cs_hours=role.bonus_cs_hours,
+                    bonus_marketing_hours=role.bonus_marketing_hours,
+                    bonus_b2b_hours=role.bonus_b2b_hours,
+                    bonus_summary=" · ".join(b_parts),
+                    is_hired=is_hired,
+                )
+            )
+
+        s_qa, s_cs, s_mkt, s_b2b = time_budget.compute_staff_bonus_hours(state, config)
+        office_tier = evaluate_office_tier(state, net_worth)
+        achievements = tuple(evaluate_achievements(state, net_worth, ledger, sold_total))
+        pending_eids = [ev.event_id for ev in event_cards]
+        dialogues = tuple(
+            build_npc_dialogues(
+                state=state,
+                config=config,
+                office=office_tier,
+                has_cash_cliff=has_cliff,
+                first_cliff_week=first_cliff,
+                max_factorable=preview.max_factorable_amount,
+                pending_event_ids=pending_eids,
+                last_report=last_report,
+            )
         )
 
         return CockpitVM(
@@ -878,6 +964,16 @@ class WebDashboardController:
             promotion_enabled=promo.enabled,
             promo_discounts=promo.allowed_discounts,
             suppliers=supplier_vms,
+            office_tier=office_tier,
+            achievements=achievements,
+            dialogues=dialogues,
+            staff_roles=tuple(staff_vms),
+            hired_staff_ids=tuple(state.hired_staff),
+            weekly_payroll_total=weekly_payroll,
+            staff_bonus_qa=s_qa,
+            staff_bonus_cs=s_cs,
+            staff_bonus_mkt=s_mkt,
+            staff_bonus_b2b=s_b2b,
         )
 
     # ---------- 실시간 의사결정 미리보기·검증 및 턴 실행 ----------
@@ -898,6 +994,8 @@ class WebDashboardController:
         supplier_id: str | None = None,
         factoring_amount: int = 0,
         promo_discount_pct: int = 0,
+        hire_staff: tuple[str, ...] = (),
+        fire_staff: tuple[str, ...] = (),
     ) -> DraftActionEvaluation:
         """사용자의 초안 의사결정을 core/validation·preview_action_impact로 즉시 검증·예측한다."""
         from bizsim.core.validation import validate_action
@@ -966,6 +1064,8 @@ class WebDashboardController:
             decisions=tuple(decisions_list),
             factoring_amount=max(0, int(factoring_amount)),
             promo_discount_pct=int(promo_discount_pct),
+            hire_staff=tuple(hire_staff),
+            fire_staff=tuple(fire_staff),
         )
 
         issues = validate_action(state, action, config)
@@ -985,7 +1085,11 @@ class WebDashboardController:
             else max(0, int(ad_budget))
         )
         dep_amt = po_estimate.deposit_amount if po_estimate is not None else 0
-        voluntary_total = dep_amt + effective_ad
+        hire_fee_total = sum(
+            (config.scenario.get_staff_role(rid).hire_fee_net if config.scenario.get_staff_role(rid) else 0)
+            for rid in hire_staff
+        )
+        voluntary_total = dep_amt + effective_ad + hire_fee_total
 
         # CFO 참모 맞춤형 가이드 문구 생성
         advice: list[str] = []

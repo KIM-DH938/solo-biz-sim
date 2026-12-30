@@ -316,6 +316,70 @@ def apply_overdraft_interest(state: CompanyState, week: int, config: Config) -> 
     return interest
 
 
+def apply_staff_payroll(state: CompanyState, week: int, config: Config) -> int:
+    """재직 중인 팀원의 주간 인건비(면세 급여)를 강제 출금하고 고정비 손익에 반영한다."""
+    total_out = 0
+    for role_id in state.hired_staff:
+        role = config.scenario.get_staff_role(role_id)
+        if role is None or role.weekly_salary_net <= 0:
+            continue
+        post(
+            state=state,
+            week=week,
+            phase="S3_MANDATORY_OUTFLOW",
+            entry_type=EntryType.STAFF_PAYROLL,
+            amount=-role.weekly_salary_net,
+            ref_id=role.id,
+            memo=f"{role.name}({role.role_title}) 주간 급여",
+        )
+        state.pnl.fixed_costs += role.weekly_salary_net
+        total_out += role.weekly_salary_net
+    return total_out
+
+
+def apply_staff_changes(
+    state: CompanyState,
+    week: int,
+    hire_ids: tuple[str, ...],
+    fire_ids: tuple[str, ...],
+    config: Config,
+) -> list[str]:
+    """팀원 해고·신규 채용(온보딩 교육비 출금 포함)을 반영하고 알림 메시지를 반환한다."""
+    warnings: list[str] = []
+    for role_id in fire_ids:
+        if role_id in state.hired_staff:
+            state.hired_staff.remove(role_id)
+            role = config.scenario.get_staff_role(role_id)
+            label = f"{role.name}({role.role_title})" if role is not None else role_id
+            warnings.append(f"{label} 계약을 종료했습니다.")
+
+    threshold = config.scenario.bankruptcy.threshold
+    for role_id in hire_ids:
+        if role_id in state.hired_staff:
+            continue
+        role = config.scenario.get_staff_role(role_id)
+        if role is None:
+            continue
+        fee = role.hire_fee_net
+        if state.ledger.cash - fee < threshold:
+            warnings.append(f"잔액 부족으로 {role.name} 채용이 취소되었습니다.")
+            continue
+        if fee > 0:
+            post(
+                state=state,
+                week=week,
+                phase="S6_DECISION",
+                entry_type=EntryType.STAFF_PAYROLL,
+                amount=-fee,
+                ref_id=role.id,
+                memo=f"{role.name}({role.role_title}) 채용·온보딩 비용",
+            )
+            state.pnl.fixed_costs += fee
+        state.hired_staff.append(role_id)
+        warnings.append(f"{role.name}({role.role_title}) 합류! 이번 주부터 업무를 함께 처리합니다.")
+    return warnings
+
+
 def check_bankruptcy(state: CompanyState, week: int, phase: str, config: Config) -> bool:
     """현금 잔고가 임계값 미만이면 즉시 파산 상태로 전환하고 원인을 기록한다."""
     threshold = config.scenario.bankruptcy.threshold

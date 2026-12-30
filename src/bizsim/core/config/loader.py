@@ -37,6 +37,7 @@ from bizsim.core.config.models import (
     ReputationBalance,
     ReturnsBalance,
     ScenarioConfig,
+    StaffRoleSpec,
     SupplierSpec,
     TimeSpec,
     VatSpec,
@@ -378,6 +379,32 @@ def _parse_scenario(raw: dict[str, Any]) -> ScenarioConfig:
             ),
         )
 
+    staff_raw = raw.get("staff_catalog")
+    staff_roles: list[StaffRoleSpec] = []
+    if staff_raw is not None:
+        if not isinstance(staff_raw, list):
+            raise ConfigError("scenario.staff_catalog는 리스트여야 함")
+        seen_staff: list[str] = []
+        for idx, item in enumerate(staff_raw):
+            sp = f"{p}.staff_catalog[{idx}]"
+            rid = _req_str(item, "id", sp)
+            if rid in seen_staff:
+                raise ConfigError(f"중복된 staff id: {rid}")
+            seen_staff.append(rid)
+            staff_roles.append(
+                StaffRoleSpec(
+                    id=rid,
+                    name=_req_str(item, "name", sp),
+                    role_title=_req_str(item, "role_title", sp),
+                    weekly_salary_net=_req_int(item, "weekly_salary_net", sp, 0),
+                    hire_fee_net=_req_int(item, "hire_fee_net", sp, 0),
+                    bonus_qa_hours=_req_num(item, "bonus_qa_hours", sp, 0.0),
+                    bonus_cs_hours=_req_num(item, "bonus_cs_hours", sp, 0.0),
+                    bonus_marketing_hours=_req_num(item, "bonus_marketing_hours", sp, 0.0),
+                    bonus_b2b_hours=_req_num(item, "bonus_b2b_hours", sp, 0.0),
+                )
+            )
+
     return ScenarioConfig(
         scenario_id=_req_str(raw, "scenario_id", p),
         horizon_weeks=_req_int(raw, "horizon_weeks", p, 1),
@@ -391,6 +418,7 @@ def _parse_scenario(raw: dict[str, Any]) -> ScenarioConfig:
         time=time_spec,
         negotiation_bounds=neg_bounds,
         financing=financing,
+        staff_catalog=tuple(staff_roles),
     )
 
 

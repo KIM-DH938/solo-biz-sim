@@ -48,3 +48,5 @@ class WeeklyAction:
     decisions: tuple[DecisionResponse, ...] = ()
     factoring_amount: int = 0
     promo_discount_pct: int = 0
+    hire_staff: tuple[str, ...] = ()
+    fire_staff: tuple[str, ...] = ()

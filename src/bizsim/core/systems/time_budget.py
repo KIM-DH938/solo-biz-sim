@@ -26,6 +26,26 @@ class ResolvedTimeBudget:
     reduced_by_force: dict[str, float]
 
 
+def compute_staff_bonus_hours(
+    state: CompanyState,
+    config: Config,
+) -> tuple[float, float, float, float]:
+    """재직 중인 팀원이 매주 자동 지원하는 (qa, cs, marketing, b2b) 보너스 시간을 합산한다."""
+    qa_b = 0.0
+    cs_b = 0.0
+    mkt_b = 0.0
+    b2b_b = 0.0
+    for role_id in state.hired_staff:
+        role = config.scenario.get_staff_role(role_id)
+        if role is None:
+            continue
+        qa_b += role.bonus_qa_hours
+        cs_b += role.bonus_cs_hours
+        mkt_b += role.bonus_marketing_hours
+        b2b_b += role.bonus_b2b_hours
+    return qa_b, cs_b, mkt_b, b2b_b
+
+
 def compute_time_budget(
     state: CompanyState,
     time_hours_delta: float,
@@ -41,7 +61,8 @@ def compute_time_budget(
     h_ops = min(h_total, max(0.0, h_ops))
     allocatable = max(0.0, h_total - h_ops)
 
-    h_cs_req = state.customer.cs_backlog * cs_cfg.hours_per_ticket * (1.0 - saving)
+    _, staff_cs, _, _ = compute_staff_bonus_hours(state, config)
+    h_cs_req = max(0.0, state.customer.cs_backlog * cs_cfg.hours_per_ticket * (1.0 - saving) - staff_cs)
     h_cs_forced = min(h_cs_req * cs_cfg.forced_ratio, cs_cfg.forced_cap_hours, allocatable)
     return TimeBudgetSummary(
         hours_total=h_total,

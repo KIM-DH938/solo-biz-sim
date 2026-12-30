@@ -157,6 +157,7 @@ class CompanyState:
     event_stats: dict[str, EventStat] = field(default_factory=dict)
     flags: dict[str, FlagValue] = field(default_factory=dict)
     history: list[WeekMetrics] = field(default_factory=list)
+    hired_staff: list[str] = field(default_factory=list)
 
     # 결정론적 ID 발급용 단조 시퀀스
     next_po_seq: int = 1
@@ -358,6 +359,7 @@ def clone_state(state: CompanyState) -> CompanyState:
             )
             for m in state.history
         ],
+        hired_staff=list(state.hired_staff),
         next_po_seq=state.next_po_seq,
         next_lot_seq=state.next_lot_seq,
         next_flow_seq=state.next_flow_seq,
