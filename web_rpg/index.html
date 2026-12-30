@@ -1,0 +1,188 @@
+<!-- 풀스크린 모바일 도트 사업가 키우기 RPG(PWA) 진입 HTML -->
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B1120" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>사장님 키우기 RPG — 1인 기업 서바이벌</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="app" class="rpg-viewport">
+    <!-- 타이틀 / 새 게임 선택 오버레이 -->
+    <div id="titleScreen" class="overlay-screen">
+      <div class="title-card">
+        <canvas id="titleHeroCanvas" width="96" height="96"></canvas>
+        <div class="title-badge">PIXEL ENTREPRENEUR RPG · 52 WEEKS</div>
+        <h1 class="title-main">사장님 키우기 RPG</h1>
+        <p class="title-sub">자취방 예비사장에서 단독 사옥 CEO까지.<br/>현금흐름·발주·팀원·퀘스트를 뚫고 52주를 살아남아라!</p>
+
+        <div class="title-form">
+          <label class="pixel-label" for="inputName">대표(캐릭터) 이름</label>
+          <input id="inputName" class="pixel-input" type="text" value="김대표" maxlength="10" />
+
+          <label class="pixel-label" for="inputBrand">브랜드(회사) 이름</label>
+          <input id="inputBrand" class="pixel-input" type="text" value="스마트후드랩" maxlength="14" />
+
+          <div class="pixel-label">난이도 선택</div>
+          <div class="diff-grid" id="diffGrid">
+            <button type="button" class="diff-btn active" data-diff="starter">
+              <span class="diff-tag">🟢 입문 (추천)</span>
+              <span class="diff-desc">2,500만 · 재고120 · 마통500만</span>
+            </button>
+            <button type="button" class="diff-btn" data-diff="standard">
+              <span class="diff-tag">🟡 실전 표준</span>
+              <span class="diff-desc">2,000만 · 재고0 · 마통300만</span>
+            </button>
+            <button type="button" class="diff-btn" data-diff="hardcore">
+              <span class="diff-tag">🔴 하드코어</span>
+              <span class="diff-desc">2,000만 · 무차입 · 단일공장</span>
+            </button>
+          </div>
+        </div>
+
+        <button id="btnStartNew" class="btn-pixel btn-primary-lg" type="button">▶ 창업 시작하기 (NEW GAME)</button>
+        <button id="btnContinueSave" class="btn-pixel btn-secondary-lg hidden" type="button">💾 이어하기</button>
+      </div>
+    </div>
+
+    <!-- 상단 RPG 캐릭터 상태바 -->
+    <header class="hud-top" id="hudTop">
+      <div class="hud-row hud-row-main">
+        <div class="hud-hero-pill" id="btnOpenCharQuick">
+          <span class="hud-lv" id="hudLv">Lv.1</span>
+          <div class="hud-hero-text">
+            <div class="hud-job" id="hudJob">방구석 예비사장</div>
+            <div class="xp-track"><div class="xp-fill" id="hudXpFill" style="width:0%"></div></div>
+          </div>
+          <span class="stat-dot hidden" id="hudStatDot">+2</span>
+        </div>
+        <div class="hud-week-box">
+          <span class="hud-week" id="hudWeek">W01/52</span>
+          <span class="hud-season" id="hudSeason">평수기</span>
+        </div>
+      </div>
+
+      <div class="hud-row hud-row-stats">
+        <div class="hud-chip chip-cash" id="hudCashChip">
+          <span class="chip-ico">💰</span>
+          <span class="chip-val" id="hudCash">2,500만</span>
+        </div>
+        <div class="hud-chip chip-ap" id="hudApChip">
+          <span class="chip-ico">⚡</span>
+          <span class="chip-val" id="hudAp">45/50h</span>
+        </div>
+        <div class="hud-chip chip-stock" id="hudStockChip">
+          <span class="chip-ico">📦</span>
+          <span class="chip-val" id="hudStock">120개</span>
+        </div>
+        <div class="hud-chip chip-rating" id="hudRatingChip">
+          <span class="chip-ico">★</span>
+          <span class="chip-val" id="hudRating">4.35</span>
+        </div>
+      </div>
+
+      <!-- 활성 퀘스트 + 현금 절벽 알림 바 -->
+      <div class="hud-quest-strip" id="hudQuestStrip">
+        <span class="quest-text" id="hudQuestText">📜 Q1. 첫 공장 발주 넣기 (0/1)</span>
+        <span class="cliff-badge hidden" id="hudCliffBadge">🚨 현금절벽!</span>
+      </div>
+    </header>
+
+    <!-- 중앙 풀스크린 도트 오피스 / 배틀 캔버스 -->
+    <main class="stage-wrap" id="stageWrap">
+      <canvas id="worldCanvas" width="320" height="224"></canvas>
+
+      <!-- 터치 이동 가상 십자키 (좌하단 반투명) -->
+      <div class="dpad" id="dpad">
+        <button type="button" class="dpad-btn dpad-up" data-dir="up" aria-label="위로">▲</button>
+        <button type="button" class="dpad-btn dpad-left" data-dir="left" aria-label="왼쪽">◀</button>
+        <button type="button" class="dpad-btn dpad-center" data-dir="act" aria-label="상호작용">A</button>
+        <button type="button" class="dpad-btn dpad-right" data-dir="right" aria-label="오른쪽">▶</button>
+        <button type="button" class="dpad-btn dpad-down" data-dir="down" aria-label="아래로">▼</button>
+      </div>
+
+      <!-- 우상단 오피스 퀵 버튼 (사운드 / 팁) -->
+      <div class="stage-tools">
+        <button type="button" class="mini-tool-btn" id="btnSoundToggle" title="효과음">🔊</button>
+        <button type="button" class="mini-tool-btn" id="btnHelpHint" title="조작법">?</button>
+      </div>
+
+      <!-- 선택된 주간 행동 미니 요약칩 (좌상단) -->
+      <div class="plan-pill-bar" id="planPillBar"></div>
+    </main>
+
+    <!-- 포켓몬 GBA 스타일 대화창 -->
+    <section class="dialogue-bar" id="dialogueBar">
+      <div class="dlg-portrait-box">
+        <canvas id="portraitCanvas" width="16" height="16"></canvas>
+      </div>
+      <div class="dlg-body">
+        <div class="dlg-head">
+          <span class="dlg-name" id="dlgName">민수 세무사</span>
+          <span class="dlg-role" id="dlgRole">전담 CFO</span>
+          <span class="dlg-next" id="dlgPager">▶ 1/3</span>
+        </div>
+        <div class="dlg-text" id="dlgText">창업을 축하드립니다! 화면의 책상이나 창고를 탭하거나 아래 메뉴로 이번 주 일을 정해 보세요.</div>
+      </div>
+    </section>
+
+    <!-- 하단 RPG 커맨드 바 (무스크롤 고정) -->
+    <nav class="cmd-bar" id="cmdBar">
+      <button type="button" class="cmd-btn" data-panel="tasks">
+        <span class="cmd-ico">⚔️</span><span class="cmd-lbl">업무·퀘스트</span>
+      </button>
+      <button type="button" class="cmd-btn" data-panel="finance">
+        <span class="cmd-ico">🏭</span><span class="cmd-lbl">발주·재무</span>
+      </button>
+      <button type="button" class="cmd-btn" data-panel="hero">
+        <span class="cmd-ico">👤</span><span class="cmd-lbl">성장·팀원</span>
+      </button>
+      <button type="button" class="cmd-btn" data-panel="ledger">
+        <span class="cmd-ico">📒</span><span class="cmd-lbl">장부·회귀</span>
+      </button>
+      <button type="button" class="cmd-btn cmd-next" id="btnNextWeek">
+        <span class="cmd-ico">▶</span><span class="cmd-lbl">다음 주</span>
+      </button>
+    </nav>
+
+    <!-- 슬라이드업 RPG 바텀 시트 (업무 / 발주·재무 / 캐릭터성장·팀원 / 장부) -->
+    <div id="sheetBackdrop" class="sheet-backdrop hidden"></div>
+    <section id="drawerSheet" class="drawer-sheet hidden" aria-hidden="true">
+      <div class="sheet-header">
+        <h2 id="sheetTitle" class="sheet-title">메뉴</h2>
+        <button type="button" id="btnCloseSheet" class="sheet-close">✕ 닫기</button>
+      </div>
+      <div id="sheetBody" class="sheet-body"></div>
+    </section>
+
+    <!-- 포켓몬 배틀 스타일 돌발 위기 이벤트 모달 -->
+    <div id="battleOverlay" class="overlay-screen hidden">
+      <div class="battle-shell">
+        <div class="battle-banner" id="battleBanner">⚡ 돌발 위기 조우!</div>
+        <canvas id="battleCanvas" width="320" height="152"></canvas>
+        <div class="battle-dialog" id="battleDialog"></div>
+        <div class="battle-choices" id="battleChoices"></div>
+      </div>
+    </div>
+
+    <!-- 주간 결산 / 레벨업 / 엔딩 결과 팝업 -->
+    <div id="resultOverlay" class="overlay-screen hidden">
+      <div class="result-card" id="resultCard"></div>
+    </div>
+  </div>
+
+  <script src="./js/audio.js"></script>
+  <script src="./js/sprites.js"></script>
+  <script src="./js/engine.js"></script>
+  <script src="./js/world.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

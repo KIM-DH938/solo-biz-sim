@@ -1,0 +1,30 @@
+{
+  "name": "사장님 키우기 RPG — 1인 기업 서바이벌",
+  "short_name": "사장님RPG",
+  "description": "자취방 예비사장에서 단독 사옥 CEO까지! 도트 그래픽 52주 1인 소기업 경영 RPG",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B1120",
+  "theme_color": "#0B1120",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
