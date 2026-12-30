@@ -300,6 +300,20 @@ def render_mobile_quick_menu(controller: WebDashboardController, vm: CockpitVM) 
                 st.toast(f"새 게임 시작 (Seed #{new_seed}).")
                 st.rerun()
 
+            if not vm.factoring_enabled:
+                st.caption("현재 하드코어(v1.1) 런입니다. 빠른정산·급행공장·마통을 쓰려면 아래 버튼으로 입문 모드를 시작하세요.")
+                if st.button("🟢 경영 입문(v1.2)으로 새로 시작", type="primary", width="stretch", key=f"qm_starter_{vm.run_id}"):
+                    new_seed = random.randint(1, 99_999)
+                    new_st = controller.start_new_run(
+                        company_name=vm.company_name,
+                        seed=new_seed,
+                        scenario_id="oem_mini_hood_starter",
+                    )
+                    st.session_state["active_run_id"] = new_st.run_id
+                    st.session_state["last_turn_narratives"] = []
+                    st.toast(f"경영 입문(v1.2) 모드를 시작했습니다 (Seed #{new_seed}).")
+                    st.rerun()
+
 
 def render_welcome_screen(controller: WebDashboardController) -> None:
     """활성 런이 없을 때 난이도 선택이 포함된 CEO War Room 초기 시작 화면을 렌더링한다."""
@@ -312,7 +326,9 @@ def render_welcome_screen(controller: WebDashboardController) -> None:
             <div class="wr-title">🏢 1인 소기업 CEO 경영 관제실</div>
             <div class="wr-subtitle">52주 턴제 자금흐름·빠른정산·공장 2원화·CFO 참모 실전 시뮬레이터 (v1.2)</div>
           </div>
-          <div class="wr-pill-group"><span class="wr-pill wr-pill-running">MOBILE READY</span></div>
+          <div class="wr-pill-group">
+            <span class="wr-pill wr-pill-running">v1.2 MOBILE</span>
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -399,6 +415,7 @@ def render_header(vm: CockpitVM) -> None:
           <div class="wr-pill-group">
             <span class="wr-pill {pill_cls}">{status_korean(vm.state.status.value)}</span>
             <span class="wr-pill">W{vm.current_week:02d} / {vm.horizon_weeks}</span>
+            <span class="wr-pill">v1.2</span>
           </div>
         </div>
         """,
