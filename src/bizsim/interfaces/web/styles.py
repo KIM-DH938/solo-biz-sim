@@ -220,6 +220,53 @@ html, body, [class*="css"] {
     font-family: 'JetBrains Mono', monospace;
 }
 
+/* CFO 실시간 참모 예측 HUD */
+.wr-cfo-box {
+    background: linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0%, #0F172A 100%);
+    border: 1px solid #0EA5E9;
+    border-radius: 10px;
+    padding: 0.72rem 0.85rem;
+    margin: 0.65rem 0;
+}
+.wr-cfo-title {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: #38BDF8;
+    margin-bottom: 0.45rem;
+}
+.wr-cfo-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+    margin-bottom: 0.45rem;
+}
+.wr-cfo-cell {
+    background: rgba(15, 23, 42, 0.82);
+    border: 1px solid #1E2D4A;
+    border-radius: 7px;
+    padding: 0.48rem 0.6rem;
+}
+.wr-cfo-label {
+    font-size: 0.7rem;
+    color: #94A3B8;
+}
+.wr-cfo-val {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: #F8FAFC;
+    font-family: 'JetBrains Mono', monospace;
+}
+.wr-cfo-sub {
+    font-size: 0.71rem;
+    color: #CBD5E1;
+}
+.wr-cfo-tip {
+    font-size: 0.78rem;
+    color: #E2E8F0;
+    padding: 0.22rem 0;
+    line-height: 1.4;
+}
+
 /* 섹션 카드 타이틀 */
 .wr-section-title {
     font-size: 0.98rem;

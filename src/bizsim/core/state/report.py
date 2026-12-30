@@ -70,6 +70,38 @@ class WeekPreview:
     pending_decisions: list[DecisionPreview]
     cash_forecast: list[tuple[int, int]]
     warnings: list[str] = field(default_factory=list)
+    max_factorable_amount: int = 0
+
+
+@dataclass(frozen=True)
+class ActionImpactPreview:
+    """의사결정 제출 전 CFO 참모용 실시간 예상 수요·재고·QA·광고·손익·현금흐름 미리보기."""
+
+    week: int
+    effective_b2c_price: int
+    promo_discount_pct: int
+    factoring_gross: int
+    factoring_fee: int
+    factoring_net_in: int
+    cash_after_mandatory_with_factoring: int
+    projected_cash_after_voluntary: int
+    stock_after_arrival: int
+    uninspected_after_arrival: int
+    qa_capacity_units: int
+    qa_expected_inspected: int
+    expected_b2c_demand: int
+    expected_b2c_sold: int
+    expected_b2c_lost: int
+    expected_b2b_requested: int
+    expected_b2b_shipped: int
+    inventory_weeks_of_supply: float | None
+    expected_ad_units: float
+    expected_roas: float | None
+    expected_marginal_roas: float | None
+    unit_contribution_margin: int
+    expected_revenue_net: int
+    expected_operating_profit_week: int
+    simulated_forecast: tuple[tuple[int, int], ...]
 
 
 @dataclass(frozen=True)

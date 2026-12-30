@@ -1,0 +1,105 @@
+{
+  "scenario_id": "oem_mini_hood_starter",
+  "horizon_weeks": 52,
+  "initial": {
+    "cash": 25000000,
+    "inventory": [
+      {
+        "unit_cost_net": 22000,
+        "latent_defect_rate": 0.025,
+        "qty_uninspected": 50,
+        "qty_inspected_ok": 100
+      }
+    ],
+    "rating": 4.35,
+    "review_count": 12,
+    "awareness": 0.1,
+    "competitor_count": 3,
+    "competitor_price_index": 1.0
+  },
+  "bankruptcy": {
+    "threshold": -5000000
+  },
+  "product": {
+    "sku": "HOOD-MINI-01",
+    "name": "탁상용 카본 필터 미니 후드",
+    "initial_price": 59000,
+    "price_includes_vat": true,
+    "min_price": 39000,
+    "max_price": 89000,
+    "price_step": 500,
+    "market_ref_price": 59000
+  },
+  "suppliers": [
+    {
+      "id": "factory_a",
+      "name": "화성 메인 OEM 공장 (저단가·3주)",
+      "unit_cost_net": 22000,
+      "moq": 300,
+      "lead_time_weeks": 3,
+      "deposit_ratio": 0.5,
+      "base_defect_rate": 0.028,
+      "lot_noise_sigma": 0.22,
+      "factory_credit_ratio": 0.55,
+      "factory_credit_lag_weeks": 2,
+      "max_delay_weeks": 5,
+      "volume_discounts": [
+        { "min_qty": 800, "discount": 0.05 },
+        { "min_qty": 1600, "discount": 0.10 }
+      ]
+    },
+    {
+      "id": "factory_fast",
+      "name": "김포 소량 급행 공장 (소량·2주)",
+      "unit_cost_net": 26500,
+      "moq": 120,
+      "lead_time_weeks": 2,
+      "deposit_ratio": 0.5,
+      "base_defect_rate": 0.02,
+      "lot_noise_sigma": 0.18,
+      "factory_credit_ratio": 0.6,
+      "factory_credit_lag_weeks": 2,
+      "max_delay_weeks": 4,
+      "volume_discounts": [
+        { "min_qty": 400, "discount": 0.03 }
+      ]
+    }
+  ],
+  "channel": {
+    "platform_fee_rate": 0.108,
+    "fee_rate_excludes_vat": true,
+    "settlement_lag_weeks": 2,
+    "shipping_cost_per_unit_net": 4200,
+    "shipping_payment_lag_weeks": 1,
+    "fee_refunded_on_return": true
+  },
+  "fixed_costs_weekly": [
+    { "id": "warehouse_3pl_base", "label": "3PL 기본 보관료", "amount_net": 100000, "vat_applicable": true },
+    { "id": "server_saas", "label": "서버·커머스 SaaS", "amount_net": 30000, "vat_applicable": true },
+    { "id": "bookkeeping", "label": "세무 기장료", "amount_net": 40000, "vat_applicable": true },
+    { "id": "pl_insurance_ops", "label": "PL보험·기타 운영비", "amount_net": 30000, "vat_applicable": false }
+  ],
+  "vat": {
+    "rate": 0.10,
+    "mode": "output_minus_input",
+    "payment_weeks": [26, 52],
+    "rounding_unit": 10,
+    "refund_if_negative": false,
+    "refund_lag_weeks": 4
+  },
+  "time": {
+    "weekly_hours": 50
+  },
+  "negotiation_bounds": {
+    "min_cost_multiplier": 0.85,
+    "max_cost_multiplier": 1.15,
+    "min_lead_time_weeks": 2,
+    "max_lead_time_weeks": 6
+  },
+  "financing": {
+    "factoring_enabled": true,
+    "factoring_fee_rate": 0.035,
+    "factoring_max_ratio": 0.80,
+    "overdraft_weekly_interest_rate": 0.0035
+  }
+}

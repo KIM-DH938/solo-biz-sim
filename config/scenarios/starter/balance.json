@@ -1,0 +1,120 @@
+{
+  "history_window": 8,
+  "rolling_window_weeks": 4,
+  "forecast_weeks": 6,
+  "max_events_per_week": 2,
+  "demand": {
+    "base_weekly": 30,
+    "elasticity": 1.2,
+    "price_ratio_min": 0.5,
+    "price_ratio_max": 2.0,
+    "noise_sigma": 0.24,
+    "seasonality": [
+      0.92, 0.94, 1.02, 1.32, 1.50, 1.62, 1.70, 1.70, 1.65, 1.55, 1.45, 1.32, 1.18,
+      1.05, 0.92, 0.80, 0.72, 0.68, 0.66, 0.66, 0.68, 0.72, 0.76, 0.80, 0.85, 0.90,
+      0.95, 1.00, 1.06, 1.12, 1.16, 1.20, 1.22, 1.20, 1.16, 1.12, 1.08, 1.02, 0.98,
+      0.94, 0.90, 0.88, 0.86, 0.86, 0.90, 0.98, 1.42, 1.58, 1.58, 0.75, 0.68, 0.62
+    ]
+  },
+  "reputation": {
+    "rating_min": 1.0,
+    "rating_max": 5.0,
+    "rating_pivot": 4.3,
+    "k_rating": 0.75,
+    "trust_min": 0.68,
+    "trust_reviews": 45,
+    "review_rate": 0.08,
+    "base_review_score": 4.5,
+    "k_defect": 30.0,
+    "k_cs": 1.0,
+    "k_cs_carry": 0.01,
+    "max_cs_carry_penalty": 0.4,
+    "rating_memory": 85,
+    "prior_weight": 8
+  },
+  "competition": {
+    "share_coef": 0.14
+  },
+  "ads": {
+    "carryover": 0.38,
+    "max_units": 56,
+    "saturation_spend": 480000,
+    "auto_pause_on_stockout": true,
+    "vat_applicable": true
+  },
+  "awareness": {
+    "decay": 0.13,
+    "mkt_coef": 0.016,
+    "mkt_alpha": 0.7,
+    "wom_coef": 0.006,
+    "max": 0.75,
+    "stockout_decay_base": 0.10,
+    "stockout_decay_ratio": 0.18
+  },
+  "quality": {
+    "qa_hours_per_unit": 0.16,
+    "catch_efficiency": 0.72,
+    "sell_inspected_first": true,
+    "max_defect_rate": 0.5
+  },
+  "returns": {
+    "base_rate": 0.024,
+    "defect_return_rate": 0.75,
+    "round_trip_shipping_net": 4500,
+    "resale_recovery_ratio": 0.50
+  },
+  "cs": {
+    "rate_per_sale": 0.12,
+    "per_defect": 3.0,
+    "hours_per_ticket": 0.35,
+    "forced_ratio": 1.0,
+    "forced_cap_hours": 30.0,
+    "force_reduction": "proportional",
+    "force_reduction_order": ["automation", "b2b", "marketing", "qa"],
+    "backlog_age_threshold": 8
+  },
+  "ops": {
+    "fixed_hours": 5.0,
+    "hours_per_unit": 0.0
+  },
+  "automation": {
+    "thresholds": [20, 60, 120],
+    "savings": [0.10, 0.25, 0.40],
+    "saving_cap": 0.6,
+    "subscription_weekly": [0, 25000, 45000],
+    "subscription_vat_applicable": true
+  },
+  "b2b": {
+    "decay": 0.10,
+    "leads_per_hour": 0.85,
+    "p_max": 0.26,
+    "k": 28.0,
+    "min_pipeline_for_deal": 12.0,
+    "max_active_contracts": 1,
+    "qty_min": 30,
+    "qty_max": 58,
+    "duration_weeks": 8,
+    "discount": 0.28,
+    "payment_lag_weeks": 5,
+    "shipping_cost_per_unit_net": 1800,
+    "pipeline_after_deal": 0.2,
+    "shortfall_penalty_per_unit": 4000,
+    "max_strikes": 2,
+    "fulfillment_priority": "b2b_first"
+  },
+  "modifiers": {
+    "min_competitor_price_index": 0.3,
+    "min_competitor_count": 0.0,
+    "min_demand_mult": 0.1,
+    "min_elasticity_mult": 0.2,
+    "min_defect_mult": 0.1,
+    "min_cs_ticket_mult": 0.1
+  },
+  "promotion": {
+    "enabled": true,
+    "allowed_discounts": [0, 10, 20, 30],
+    "demand_boost_per_10pct": 0.18,
+    "heavy_discount_threshold_pct": 30,
+    "heavy_discount_rating_delta": -0.03
+  }
+}

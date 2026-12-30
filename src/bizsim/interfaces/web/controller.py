@@ -15,6 +15,7 @@ from bizsim.core.config.loader import load_config_from_dicts
 from bizsim.core.config.models import Config
 from bizsim.core.errors import ValidationIssue
 from bizsim.core.forecast import forecast_cash_flows
+from bizsim.core.preview import preview_action_impact
 from bizsim.core.scoring import (
     compute_accrued_other_liabilities,
     compute_inventory_cost_value,
@@ -30,7 +31,13 @@ from bizsim.core.state.action import (
 )
 from bizsim.core.state.company import CompanyState, RunStatus
 from bizsim.core.state.ledger import EntryType
-from bizsim.core.state.report import ChoicePreview, DecisionPreview, WeekPreview, WeekResult
+from bizsim.core.state.report import (
+    ActionImpactPreview,
+    ChoicePreview,
+    DecisionPreview,
+    WeekPreview,
+    WeekResult,
+)
 from bizsim.core.state.serde import action_from_dict, action_to_dict
 from bizsim.core.systems import procurement, tax
 from bizsim.services.batch_runner import BotSeedOutcome, run_batch
@@ -141,6 +148,23 @@ class ScenarioOption:
     moq: int
     lead_time_weeks: int
     config_dir: Path
+    difficulty_label: str = "하드코어 v1.1"
+    description: str = ""
+    overdraft_limit: int = 0
+    factoring_enabled: bool = False
+    supplier_count: int = 1
+    initial_inventory_qty: int = 0
+
+
+@dataclass(frozen=True)
+class SupplierOptionVM:
+    supplier_id: str
+    name: str
+    unit_cost_net: int
+    moq: int
+    lead_time_weeks: int
+    base_defect_rate: float
+    deposit_ratio: float
 
 
 @dataclass(frozen=True)
@@ -265,10 +289,23 @@ class CockpitVM:
     event_cards: tuple[EventDecisionCardVM, ...]
     last_report: dict[str, Any] | None
     available_rewind_weeks: tuple[int, ...]
+    bankruptcy_threshold: int = 0
+    overdraft_limit: int = 0
+    overdraft_used: int = 0
+    available_liquidity: int = 0
+    factoring_enabled: bool = False
+    factoring_fee_rate: float = 0.0
+    max_factorable_amount: int = 0
+    overdraft_weekly_interest_rate: float = 0.0
+    promotion_enabled: bool = False
+    promo_discounts: tuple[int, ...] = (0,)
+    suppliers: tuple[SupplierOptionVM, ...] = ()
 
 
 @dataclass(frozen=True)
 class DraftPoEstimate:
+    supplier_id: str
+    supplier_name: str
     qty: int
     unit_cost_net: int
     total_net: int
@@ -290,6 +327,8 @@ class DraftActionEvaluation:
     errors: tuple[ValidationIssue, ...]
     warnings: tuple[ValidationIssue, ...]
     can_submit: bool
+    impact: ActionImpactPreview | None = None
+    cfo_advice: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -394,22 +433,57 @@ class WebDashboardController:
 
     # ---------- 시나리오 및 세션 관리 ----------
 
-    def list_scenarios(self) -> list[ScenarioOption]:
-        """사용 가능한 시나리오 목록을 반환한다."""
-        cfg = load_config_from_dir(self.config_dir)
+    def _build_scenario_option(self, cfg_dir: Path) -> ScenarioOption:
+        cfg = load_config_from_dir(cfg_dir)
         sup = cfg.scenario.suppliers[0]
-        return [
-            ScenarioOption(
-                scenario_id=cfg.scenario.scenario_id,
-                product_name=cfg.scenario.product.name,
-                initial_cash=cfg.scenario.initial.cash,
-                initial_price=cfg.scenario.product.initial_price,
-                unit_cost_net=sup.unit_cost_net,
-                moq=sup.moq,
-                lead_time_weeks=sup.lead_time_weeks,
-                config_dir=self.config_dir,
-            )
-        ]
+        sid = cfg.scenario.scenario_id
+        init_inv = sum(l.qty_inspected_ok + l.qty_uninspected for l in cfg.scenario.initial.inventory)
+        od_limit = max(0, -cfg.scenario.bankruptcy.threshold)
+        label_map = {
+            "oem_mini_hood_starter": (
+                "🟢 경영 입문 (추천)",
+                "초기자본 2,500만 · 초기재고 150개 · 급행공장(MOQ 120) · 빠른정산 · 마통 500만",
+            ),
+            "oem_mini_hood_standard": (
+                "🟡 현실 표준 (실전)",
+                "초기자본 2,000만 · 초기재고 0개 · 급행공장(MOQ 150) · 빠른정산 · 마통 300만",
+            ),
+            "oem_mini_hood_v1": (
+                "🔴 극한 하드코어 v1.1",
+                "무차입(0원 파산) · 단일공장(MOQ 400) · 빠른정산 불가 · 봇 생존율 63% 원본",
+            ),
+        }
+        diff_label, desc = label_map.get(
+            sid,
+            (sid, f"자본 {cfg.scenario.initial.cash:,}원 · MOQ {sup.moq}개"),
+        )
+        return ScenarioOption(
+            scenario_id=sid,
+            product_name=cfg.scenario.product.name,
+            initial_cash=cfg.scenario.initial.cash,
+            initial_price=cfg.scenario.product.initial_price,
+            unit_cost_net=sup.unit_cost_net,
+            moq=sup.moq,
+            lead_time_weeks=sup.lead_time_weeks,
+            config_dir=cfg_dir,
+            difficulty_label=diff_label,
+            description=desc,
+            overdraft_limit=od_limit,
+            factoring_enabled=cfg.scenario.financing.factoring_enabled,
+            supplier_count=len(cfg.scenario.suppliers),
+            initial_inventory_qty=init_inv,
+        )
+
+    def list_scenarios(self) -> list[ScenarioOption]:
+        """난이도별 사용 가능한 시나리오 목록(입문 -> 표준 -> 하드코어 v1.1)을 반환한다."""
+        options: list[ScenarioOption] = []
+        scenarios_root = self.config_dir / "scenarios"
+        for sub_name in ("starter", "standard"):
+            sub_dir = scenarios_root / sub_name
+            if (sub_dir / "scenario.json").exists():
+                options.append(self._build_scenario_option(sub_dir))
+        options.append(self._build_scenario_option(self.config_dir))
+        return options
 
     def _make_unique_run_id(self, prefix: str) -> str:
         existing = {m.run_id for m in self.repo.list_runs()}
@@ -427,9 +501,14 @@ class WebDashboardController:
         scenario_id: str | None = None,
     ) -> CompanyState:
         """새 시뮬레이션 런을 시작하고 SQLite에 초기 스냅샷을 저장한다."""
-        cfg = load_config_from_dir(self.config_dir)
-        if scenario_id and scenario_id != cfg.scenario.scenario_id:
-            raise ValueError(f"지원하지 않는 시나리오 ID: {scenario_id}")
+        if scenario_id is None:
+            cfg = load_config_from_dir(self.config_dir)
+        else:
+            opt_map = {opt.scenario_id: opt for opt in self.list_scenarios()}
+            matched = opt_map.get(scenario_id)
+            if matched is None:
+                raise ValueError(f"지원하지 않는 시나리오 ID: {scenario_id}")
+            cfg = load_config_from_dir(matched.config_dir)
         clean_name = company_name.strip() or "나의 1인 제조사"
         stamp = dt.datetime.now().strftime("%m%d-%H%M%S")
         raw_id = f"{_slugify_company(clean_name)}-{stamp}-s{int(seed)}"
@@ -731,6 +810,22 @@ class WebDashboardController:
         last_report = reports[-1] if reports else None
         rewind_weeks = tuple(range(0, state.week)) if state.week > 0 else ()
 
+        threshold = config.scenario.bankruptcy.threshold
+        fin = config.scenario.financing
+        promo = config.balance.promotion
+        supplier_vms = tuple(
+            SupplierOptionVM(
+                supplier_id=s.id,
+                name=s.name,
+                unit_cost_net=s.unit_cost_net,
+                moq=s.moq,
+                lead_time_weeks=s.lead_time_weeks,
+                base_defect_rate=s.base_defect_rate,
+                deposit_ratio=s.deposit_ratio,
+            )
+            for s in config.scenario.suppliers
+        )
+
         return CockpitVM(
             run_id=run_id,
             company_name=self.get_company_name(run_id),
@@ -772,6 +867,17 @@ class WebDashboardController:
             event_cards=tuple(event_cards),
             last_report=last_report,
             available_rewind_weeks=rewind_weeks,
+            bankruptcy_threshold=threshold,
+            overdraft_limit=max(0, -threshold),
+            overdraft_used=max(0, -state.ledger.cash),
+            available_liquidity=state.ledger.cash - threshold,
+            factoring_enabled=fin.factoring_enabled,
+            factoring_fee_rate=fin.factoring_fee_rate,
+            max_factorable_amount=preview.max_factorable_amount,
+            overdraft_weekly_interest_rate=fin.overdraft_weekly_interest_rate,
+            promotion_enabled=promo.enabled,
+            promo_discounts=promo.allowed_discounts,
+            suppliers=supplier_vms,
         )
 
     # ---------- 실시간 의사결정 미리보기·검증 및 턴 실행 ----------
@@ -789,8 +895,11 @@ class WebDashboardController:
         automation_hours: int,
         decision_choices: dict[str, str] | None = None,
         forecast_horizon: int = 8,
+        supplier_id: str | None = None,
+        factoring_amount: int = 0,
+        promo_discount_pct: int = 0,
     ) -> DraftActionEvaluation:
-        """사용자의 초안 의사결정을 core/validation·procurement·forecast로 즉시 검증·예측한다."""
+        """사용자의 초안 의사결정을 core/validation·preview_action_impact로 즉시 검증·예측한다."""
         from bizsim.core.validation import validate_action
 
         state = self.game_service.get_state(run_id)
@@ -802,7 +911,14 @@ class WebDashboardController:
         cs_locked = min(avail_int, int(math.ceil(preview.forced_cs_hours)))
         total_cs_h = cs_locked + max(0, int(cs_extra_hours))
 
-        supplier = config.scenario.suppliers[0]
+        supplier = (
+            config.scenario.get_supplier(supplier_id)
+            if supplier_id is not None
+            else config.scenario.suppliers[0]
+        )
+        if supplier is None:
+            supplier = config.scenario.suppliers[0]
+
         po_estimate: DraftPoEstimate | None = None
         po_requests: tuple[PurchaseOrderRequest, ...] = ()
         if int(po_qty) > 0:
@@ -810,6 +926,8 @@ class WebDashboardController:
                 supplier, int(po_qty), config
             )
             po_estimate = DraftPoEstimate(
+                supplier_id=supplier.id,
+                supplier_name=supplier.name,
                 qty=int(po_qty),
                 unit_cost_net=unit_c,
                 total_net=tot_net,
@@ -846,11 +964,20 @@ class WebDashboardController:
             ad_budget=max(0, int(ad_budget)),
             purchase_orders=po_requests,
             decisions=tuple(decisions_list),
+            factoring_amount=max(0, int(factoring_amount)),
+            promo_discount_pct=int(promo_discount_pct),
         )
 
         issues = validate_action(state, action, config)
         errors = tuple(it for it in issues if it.severity == "error")
         warnings = tuple(it for it in issues if it.severity == "warning")
+
+        impact = preview_action_impact(
+            state=state,
+            action=action,
+            config=config,
+            forecast_horizon=forecast_horizon,
+        )
 
         effective_ad = (
             0
@@ -858,31 +985,62 @@ class WebDashboardController:
             else max(0, int(ad_budget))
         )
         dep_amt = po_estimate.deposit_amount if po_estimate is not None else 0
-        bal_amt = po_estimate.balance_amount if po_estimate is not None else 0
-        bal_week = po_estimate.arrival_week if po_estimate is not None else None
         voluntary_total = dep_amt + effective_ad
 
-        # 확정 예측선에 초안 의사결정(이벤트·선금·잔금·광고) 반영 시뮬레이션 궤적
-        base_fc = forecast_cash_flows(state, config, horizon=forecast_horizon)
-        sim_fc: list[tuple[int, int]] = []
-        for w, base_bal in base_fc:
-            adj = decision_cash_delta - dep_amt - effective_ad
-            if bal_week is not None and w >= bal_week:
-                adj -= bal_amt
-            sim_fc.append((w, base_bal + adj))
+        # CFO 참모 맞춤형 가이드 문구 생성
+        advice: list[str] = []
+        open_qty_future = sum(
+            po.qty for po in state.purchase_orders if po.status == "OPEN" and po.arrival_week > next_week
+        ) + int(po_qty)
+        wos = impact.inventory_weeks_of_supply
+        if impact.stock_after_arrival == 0 and open_qty_future == 0:
+            fast_sup = config.scenario.suppliers[-1] if len(config.scenario.suppliers) > 1 else supplier
+            advice.append(
+                f"재고·입고예정 모두 0개입니다. {fast_sup.name}(MOQ {fast_sup.moq}개, {fast_sup.lead_time_weeks}주) 또는 메인 공장 발주를 검토하세요."
+            )
+        elif wos is not None and wos < 2.5 and open_qty_future == 0:
+            advice.append(
+                f"재고가 약 {wos:.1f}주 분량으로 품절 임박 구간입니다. 리드타임을 고려해 재발주 시점입니다."
+            )
+        elif wos is not None and wos >= 7.5 and config.balance.promotion.enabled and promo_discount_pct == 0:
+            advice.append(
+                f"재고가 약 {wos:.1f}주 분량으로 넉넉합니다. 현금이 빠듯하다면 1주 떨이 프로모션(-10~20%)으로 재고를 빠르게 현금화할 수 있습니다."
+            )
 
-        projected_next = preview.cash_after_mandatory + decision_cash_delta - voluntary_total
+        min_sim = min((b for _, b in impact.simulated_forecast), default=impact.projected_cash_after_voluntary)
+        threshold = config.scenario.bankruptcy.threshold
+        if min_sim < threshold:
+            if config.scenario.financing.factoring_enabled and preview.max_factorable_amount > factoring_amount:
+                advice.append(
+                    f"향후 예상 잔고가 파산선({threshold:,}원) 아래로 내려갑니다. 미수금 빠른정산(최대 {preview.max_factorable_amount:,}원)이나 발주량 축소로 방어하세요."
+                )
+            else:
+                advice.append(
+                    f"향후 예상 잔고가 파산선({threshold:,}원) 미만입니다. 발주 수량이나 광고비를 즉시 줄여야 합니다."
+                )
+        elif impact.projected_cash_after_voluntary < 0:
+            advice.append(
+                f"마이너스 한도({-impact.projected_cash_after_voluntary:,}원) 구간에 진입해 주간 이자가 발생합니다. 빠른정산이나 지출 절감을 검토하세요."
+            )
+
+        if impact.uninspected_after_arrival >= 60 and impact.qa_expected_inspected < impact.uninspected_after_arrival // 3:
+            advice.append(
+                f"미검수 재고가 {impact.uninspected_after_arrival:,}개 쌓여 있습니다. QA 시간을 늘리면 불량 폭증·반품 손실을 크게 줄일 수 있습니다."
+            )
+
         return DraftActionEvaluation(
             action=action,
             po_estimate=po_estimate,
             decision_cash_delta=decision_cash_delta,
             effective_ad_budget=effective_ad,
             voluntary_outflow_total=voluntary_total,
-            projected_cash_end_next_week=projected_next,
-            simulated_forecast=tuple(sim_fc),
+            projected_cash_end_next_week=impact.projected_cash_after_voluntary,
+            simulated_forecast=impact.simulated_forecast,
             errors=errors,
             warnings=warnings,
             can_submit=(state.status == RunStatus.RUNNING and len(errors) == 0),
+            impact=impact,
+            cfo_advice=tuple(advice),
         )
 
     def submit_turn(

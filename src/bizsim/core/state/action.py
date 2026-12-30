@@ -46,3 +46,5 @@ class WeeklyAction:
     ad_budget: int = 0
     purchase_orders: tuple[PurchaseOrderRequest, ...] = ()
     decisions: tuple[DecisionResponse, ...] = ()
+    factoring_amount: int = 0
+    promo_discount_pct: int = 0

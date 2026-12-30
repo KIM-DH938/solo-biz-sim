@@ -4,11 +4,22 @@ from __future__ import annotations
 from bizsim.core.config.models import Config
 from bizsim.core.events.effects import estimate_effects_cash_delta
 from bizsim.core.forecast import forecast_cash_flows
-from bizsim.core.money import split_vat_inclusive
+from bizsim.core.money import krw, split_vat_inclusive, units
+from bizsim.core.rng import RngFactory
+from bizsim.core.state.action import WeeklyAction
 from bizsim.core.state.company import CompanyState, clone_state
 from bizsim.core.state.ledger import EntryType
-from bizsim.core.state.report import ChoicePreview, DecisionPreview, WeekPreview
-from bizsim.core.systems import cashflow, modifiers, tax, time_budget
+from bizsim.core.state.report import ActionImpactPreview, ChoicePreview, DecisionPreview, WeekPreview
+from bizsim.core.systems import (
+    cashflow,
+    demand,
+    marketing,
+    modifiers,
+    procurement,
+    sales,
+    tax,
+    time_budget,
+)
 
 
 def preview_week(state: CompanyState, config: Config) -> WeekPreview:
@@ -23,6 +34,7 @@ def preview_week(state: CompanyState, config: Config) -> WeekPreview:
 
     # S2: 확정 입금
     inflows = cashflow.settle_due_inflows(sim, next_week)
+    max_factorable = cashflow.compute_factorable_receivables(sim, config)
 
     # S3: 확정 강제 출금
     before_s3 = len(sim.ledger.week_entries)
@@ -30,6 +42,7 @@ def preview_week(state: CompanyState, config: Config) -> WeekPreview:
     cashflow.settle_due_mandatory_outflows(sim, next_week, exclude_types=(EntryType.PO_BALANCE,))
     cashflow.settle_due_mandatory_outflows(sim, next_week, include_only_types=(EntryType.PO_BALANCE,))
     tax.settle_vat_if_due(sim, next_week, config)
+    cashflow.apply_overdraft_interest(sim, next_week, config)
 
     mandatory_outflows: list[tuple[EntryType, int]] = [
         (entry.type, -entry.amount)
@@ -132,4 +145,195 @@ def preview_week(state: CompanyState, config: Config) -> WeekPreview:
         pending_decisions=decision_previews,
         cash_forecast=forecast,
         warnings=warnings,
+        max_factorable_amount=max_factorable,
+    )
+
+
+def preview_action_impact(
+    state: CompanyState,
+    action: WeeklyAction,
+    config: Config,
+    forecast_horizon: int | None = None,
+) -> ActionImpactPreview:
+    """초안 의사결정의 기대 수요·재고 소진 주수·QA·광고 효율·예상 손익·현금 궤적을 순수 함수로 시뮬레이션한다."""
+    sim = clone_state(state)
+    next_week = sim.week + 1
+    sim.week = next_week
+    sim.ledger.week_entries = []
+    pnl_start = sim.pnl.operating_profit()
+
+    modifiers.expire_modifiers_and_flags(sim, next_week)
+
+    # S2 + 빠른정산(팩토링)
+    cashflow.settle_due_inflows(sim, next_week)
+    fac_gross, fac_fee, fac_net = cashflow.apply_factoring(sim, next_week, action.factoring_amount, config)
+
+    # S3 강제 출금 + 마이너스 한도 이자
+    cashflow.apply_fixed_costs(sim, next_week, config)
+    cashflow.settle_due_mandatory_outflows(sim, next_week, exclude_types=(EntryType.PO_BALANCE,))
+    cashflow.settle_due_mandatory_outflows(sim, next_week, include_only_types=(EntryType.PO_BALANCE,))
+    tax.settle_vat_if_due(sim, next_week, config)
+    cashflow.apply_overdraft_interest(sim, next_week, config)
+    cash_after_s3 = sim.ledger.cash
+
+    # S5 도착 예정 PO 가상 입고 (기대 재고/미검수 반영)
+    arriving_qty = 0
+    for po in sim.purchase_orders:
+        if po.status == "OPEN" and po.arrival_week == next_week:
+            arriving_qty += po.qty
+    defect_mult = modifiers.effective_value(sim, "quality.defect_mult", 1.0, config)
+    procurement.receive_arriving_pos(sim, next_week, defect_mult, RngFactory(sim.seed), config)
+    stock_after_arrival = sim.total_sellable_inventory()
+    uninspected_after_arrival = sum(lot.qty_uninspected for lot in sim.inventory)
+
+    # S6a 이벤트 선택지 예상 현금 반영
+    dec_delta = 0
+    if action.decisions:
+        choice_map = {d.instance_id: d.choice_id for d in action.decisions}
+        for pd in sim.pending_decisions:
+            cid = choice_map.get(pd.instance_id)
+            if cid is None:
+                continue
+            ev_def = config.events.get_event(pd.event_id)
+            if ev_def is None or ev_def.decision is None:
+                continue
+            for ch in ev_def.decision.choices:
+                if ch.id == cid:
+                    dec_delta += estimate_effects_cash_delta(sim, ch.effects, config)
+                    break
+    if dec_delta != 0:
+        sim.ledger.cash += dec_delta
+
+    # S6b 가격 및 떨이 프로모션 반영
+    if action.price is not None:
+        sim.price = action.price
+    base_price = sim.price
+    promo_cfg = config.balance.promotion
+    promo_pct = action.promo_discount_pct if (promo_cfg.enabled and action.promo_discount_pct > 0) else 0
+    promo_demand_mult = 1.0
+    if promo_pct > 0:
+        sim.price = max(
+            config.scenario.product.min_price,
+            krw(base_price * (1.0 - promo_pct / 100.0)),
+        )
+        promo_demand_mult = 1.0 + promo_cfg.demand_boost_per_10pct * (promo_pct / 10.0)
+    effective_price = sim.price
+
+    # S6c 발주 선금/잔금 스케줄 반영 & S6d 광고 집행
+    procurement.create_purchase_orders(sim, next_week, action.purchase_orders, config)
+    ad_res = marketing.execute_ad_spend(sim, next_week, action.ad_budget, config)
+    projected_cash_after_voluntary = sim.ledger.cash
+
+    # 당주 이후(next_week+1 .. horizon) 궤적 산출 (next_week 확정 잔고 + 이후 스케줄)
+    n_weeks = config.balance.forecast_weeks if forecast_horizon is None else max(1, int(forecast_horizon))
+    future_fc = forecast_cash_flows(sim, config, horizon=max(1, n_weeks - 1)) if n_weeks > 1 else []
+    simulated_forecast: list[tuple[int, int]] = [(next_week, projected_cash_after_voluntary)]
+    for w, bal in future_fc:
+        if len(simulated_forecast) < n_weeks:
+            simulated_forecast.append((w, bal))
+
+    # S7 시간 및 QA 예상 검수량
+    time_delta = modifiers.effective_value(sim, "time.weekly_hours_delta", 0.0, config)
+    tb = time_budget.resolve_time_allocation(sim, action.time, time_delta, config)
+    qa_h_per_unit = config.balance.quality.qa_hours_per_unit
+    qa_capacity = units(tb.effective.qa / qa_h_per_unit) if (tb.effective.qa > 0.0 and qa_h_per_unit > 0.0) else 0
+    qa_expected_inspected = min(uninspected_after_arrival, qa_capacity)
+
+    # S9 마케팅 및 기대 B2C 수요(노이즈 없는 기대값 expected_lambda 기준)
+    mkt = marketing.update_marketing_state(sim, ad_res.ad_spend_net, tb.effective.marketing, config)
+    demand_mult = modifiers.effective_value(sim, "demand.mult", 1.0, config) * promo_demand_mult
+    elasticity_mult = modifiers.effective_value(sim, "demand.elasticity_mult", 1.0, config)
+    comp_count = modifiers.effective_value(
+        sim, "market.competitor_count", float(sim.market.competitor_count_base), config
+    )
+    comp_price_idx = modifiers.effective_value(
+        sim, "market.competitor_price_index", sim.market.competitor_price_index_base, config
+    )
+    dem_bd, marginal_roas = demand.compute_b2c_demand(
+        state=sim,
+        week=next_week,
+        ad_units=mkt.ad_units,
+        marginal_units_per_krw=mkt.marginal_units_per_krw,
+        demand_mult=demand_mult,
+        elasticity_mult=elasticity_mult,
+        competitor_count=comp_count,
+        competitor_price_index=comp_price_idx,
+        rng=RngFactory(sim.seed),
+        config=config,
+    )
+    exp_b2c_demand = max(0, units(dem_bd.expected_lambda))
+
+    # S10 기대 출고 및 단위 공헌이익·예상 영업이익
+    plan = sales.plan_fulfillment(sim, next_week, exp_b2c_demand, config)
+    exp_total_demand = exp_b2c_demand + plan.b2b_requested_total
+    weeks_of_supply = (stock_after_arrival / exp_total_demand) if exp_total_demand > 0 else None
+
+    vat_rate = config.scenario.vat.rate
+    ch = config.scenario.channel
+    if config.scenario.product.price_includes_vat:
+        price_net_unit, _ = split_vat_inclusive(effective_price, vat_rate)
+    else:
+        price_net_unit = effective_price
+    fee_unit = krw(effective_price * ch.platform_fee_rate)
+    if sim.inventory and stock_after_arrival > 0:
+        avg_cost = krw(
+            sum(lot.sellable_qty() * lot.unit_cost_net for lot in sim.inventory) / stock_after_arrival
+        )
+    else:
+        avg_cost = config.scenario.suppliers[0].unit_cost_net
+    unit_cm = price_net_unit - avg_cost - fee_unit - ch.shipping_cost_per_unit_net
+
+    b2b_rev_net = sum(cp.shipped_qty * cp.contract.unit_price_net for cp in plan.b2b_plans)
+    b2c_rev_net = plan.b2c_shipped * price_net_unit
+    exp_rev_net = b2b_rev_net + b2c_rev_net
+
+    b2b_ship_cost = plan.b2b_shipped_total * config.balance.b2b.shipping_cost_per_unit_net
+    b2c_ship_cost = plan.b2c_shipped * ch.shipping_cost_per_unit_net
+    b2c_fee_total = plan.b2c_shipped * fee_unit
+    cogs_est = (plan.b2b_shipped_total + plan.b2c_shipped) * avg_cost
+    ret_est = krw(b2c_rev_net * config.balance.returns.base_rate)
+    op_cost_already_in_sim = pnl_start - sim.pnl.operating_profit()  # S2/S3/S6 순비용(고정비+광고+팩토링수수료+이자)
+    exp_op_week = (
+        exp_rev_net
+        - cogs_est
+        - b2c_fee_total
+        - b2b_ship_cost
+        - b2c_ship_cost
+        - ret_est
+        - op_cost_already_in_sim
+    )
+
+    exp_roas: float | None = None
+    if ad_res.ad_spend_gross > 0 and dem_bd.expected_lambda > 0.0:
+        denom = dem_bd.base_component + dem_bd.awareness_component + dem_bd.ad_units
+        ad_share = (dem_bd.ad_units / denom) if denom > 0.0 else 0.0
+        ad_attr_units = plan.b2c_shipped * ad_share
+        exp_roas = (ad_attr_units * effective_price) / ad_res.ad_spend_gross
+
+    return ActionImpactPreview(
+        week=next_week,
+        effective_b2c_price=effective_price,
+        promo_discount_pct=promo_pct,
+        factoring_gross=fac_gross,
+        factoring_fee=fac_fee,
+        factoring_net_in=fac_net,
+        cash_after_mandatory_with_factoring=cash_after_s3,
+        projected_cash_after_voluntary=projected_cash_after_voluntary,
+        stock_after_arrival=stock_after_arrival,
+        uninspected_after_arrival=uninspected_after_arrival,
+        qa_capacity_units=qa_capacity,
+        qa_expected_inspected=qa_expected_inspected,
+        expected_b2c_demand=exp_b2c_demand,
+        expected_b2c_sold=plan.b2c_shipped,
+        expected_b2c_lost=plan.b2c_lost,
+        expected_b2b_requested=plan.b2b_requested_total,
+        expected_b2b_shipped=plan.b2b_shipped_total,
+        inventory_weeks_of_supply=weeks_of_supply,
+        expected_ad_units=mkt.ad_units,
+        expected_roas=exp_roas,
+        expected_marginal_roas=marginal_roas if ad_res.ad_spend_gross > 0 else None,
+        unit_contribution_margin=unit_cm,
+        expected_revenue_net=exp_rev_net,
+        expected_operating_profit_week=exp_op_week,
+        simulated_forecast=tuple(simulated_forecast),
     )

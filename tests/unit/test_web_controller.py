@@ -21,8 +21,8 @@ def test_web_controller_lifecycle_forecast_and_turn_submission(tmp_path: Path) -
     ctrl = WebDashboardController(db_path=tmp_path / "web.sqlite")
 
     scenarios = ctrl.list_scenarios()
-    assert len(scenarios) == 1
-    assert scenarios[0].scenario_id == "oem_mini_hood_v1"
+    assert len(scenarios) >= 3
+    assert any(s.scenario_id == "oem_mini_hood_v1" for s in scenarios)
 
     st0 = ctrl.start_new_run(company_name="테스트후드", seed=42, scenario_id="oem_mini_hood_v1")
     assert st0.week == 0

@@ -1,0 +1,263 @@
+{
+  "events": [
+    {
+      "id": "defect_surge",
+      "name": "불량률 폭증",
+      "category": "quality",
+      "priority": 90,
+      "exclusive_group": "quality_crisis",
+      "cooldown_weeks": 14,
+      "max_occurrences": 2,
+      "min_week": 6,
+      "trigger": {
+        "any": [
+          {
+            "all": [
+              { "metric": "quality.uninspected_ratio_4w", "op": ">=", "value": 0.18 },
+              { "metric": "sales.units_4w", "op": ">=", "value": 120 }
+            ]
+          },
+          {
+            "all": [
+              { "metric": "quality.defects_shipped_4w", "op": ">=", "value": 2.4 },
+              { "metric": "sales.units_4w", "op": ">=", "value": 120 }
+            ]
+          }
+        ]
+      },
+      "hazard": {
+        "base": 0.025,
+        "terms": [
+          { "metric": "quality.uninspected_ratio_4w", "coef": 0.07 }
+        ],
+        "cap": 0.12
+      },
+      "on_fire": [
+        { "type": "modifier", "target": "quality.defect_mult", "op": "mul", "value": 2.4, "duration_weeks": 4 },
+        { "type": "cs_tickets", "amount": { "const": 85, "terms": [{ "metric": "quality.defects_shipped_4w", "coef": 4.5 }] } },
+        { "type": "cash", "amount": { "const": -350000, "terms": [] }, "entry_type": "EVENT_COST", "memo": "긴급 품질 전수점검 비용" },
+        { "type": "hold_receivables", "window_weeks": 4, "delay_weeks": 4 }
+      ],
+      "decision": {
+        "deadline_weeks": 1,
+        "default_choice": "ignore",
+        "choices": [
+          {
+            "id": "recall",
+            "label": "최근 4주 미검수 출고분 전량 리콜",
+            "effects": [
+              { "type": "refund_units", "units": { "const": 0, "terms": [{ "metric": "quality.uninspected_sold_4w", "coef": 1.0 }] } },
+              { "type": "cash", "amount": { "const": 0, "terms": [{ "metric": "quality.uninspected_sold_4w", "coef": -4500 }] }, "entry_type": "EVENT_COST", "memo": "반품 회수 택배비" },
+              { "type": "inventory_writeoff", "scope": "uninspected", "ratio": 1.0 },
+              { "type": "remove_modifiers", "source": "self" },
+              { "type": "time_lock", "hours": 12, "weeks": 1 },
+              { "type": "rating_delta", "value": 0.1 }
+            ]
+          },
+          {
+            "id": "replace",
+            "label": "불량 신고 고객만 교환",
+            "effects": [
+              { "type": "consume_inventory", "units": { "const": 0, "terms": [{ "metric": "quality.defects_shipped_4w", "coef": 1.2 }] } },
+              { "type": "cash", "amount": { "const": -250000, "terms": [{ "metric": "quality.defects_shipped_4w", "coef": -11000 }] }, "entry_type": "EVENT_COST", "memo": "불량 교환 왕복 배송비" },
+              { "type": "time_lock", "hours": 8, "weeks": 1 },
+              { "type": "rating_delta", "value": -0.1 }
+            ]
+          },
+          {
+            "id": "ignore",
+            "label": "무대응",
+            "effects": [
+              { "type": "rating_delta", "value": -0.4 },
+              { "type": "cs_tickets", "amount": { "const": 15, "terms": [{ "metric": "quality.defects_shipped_4w", "coef": 2.5 }] } },
+              { "type": "spawn_event", "event_id": "platform_penalty", "probability": 0.4, "delay_weeks": 2 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "copycat_entry",
+      "name": "카피캣 경쟁자 진입",
+      "category": "market",
+      "priority": 70,
+      "exclusive_group": "market_shock",
+      "cooldown_weeks": 18,
+      "max_occurrences": 1,
+      "min_week": 6,
+      "trigger": {
+        "all": [
+          { "metric": "sales.units_4w", "op": ">=", "value": 160 },
+          { "metric": "sales.growth_4w", "op": ">=", "value": 1.25 },
+          { "metric": "flags.copycat_active", "op": "==", "value": 0 }
+        ]
+      },
+      "hazard": {
+        "base": 0.12,
+        "terms": [
+          { "metric": "sales.units_4w", "coef": 0.0004 }
+        ],
+        "cap": 0.45
+      },
+      "on_fire": [
+        { "type": "modifier", "target": "demand.mult", "op": "mul", "value": 0.72, "duration_weeks": 16 },
+        { "type": "modifier", "target": "market.competitor_count", "op": "add", "value": 1, "duration_weeks": 16 },
+        { "type": "modifier", "target": "market.competitor_price_index", "op": "mul", "value": 0.90, "duration_weeks": 20 },
+        { "type": "set_flag", "flag": "copycat_active", "value": 1, "duration_weeks": 16 }
+      ],
+      "decision": {
+        "deadline_weeks": 1,
+        "default_choice": "hold",
+        "choices": [
+          {
+            "id": "price_match",
+            "label": "가격 5% 인하 맞대응 (수요 하락 일부 방어)",
+            "effects": [
+              { "type": "set_price_ratio", "ratio": 0.95 }
+            ]
+          },
+          {
+            "id": "ip_report",
+            "label": "디자인권 침해 신고",
+            "effects": [
+              { "type": "cash", "amount": { "const": -800000, "terms": [] }, "entry_type": "EVENT_COST", "memo": "변리사 침해 신고 비용" },
+              { "type": "time_lock", "hours": 10, "weeks": 1 },
+              {
+                "type": "branch",
+                "outcomes": [
+                  {
+                    "p": 0.35,
+                    "effects": [
+                      { "type": "remove_modifiers", "source": "self" },
+                      { "type": "set_flag", "flag": "copycat_active", "value": 0, "duration_weeks": 0 }
+                    ]
+                  },
+                  { "p": 0.65, "effects": [] }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "differentiate",
+            "label": "프리미엄 필터·패키지 리뉴얼",
+            "effects": [
+              { "type": "cash", "amount": { "const": -1500000, "terms": [] }, "entry_type": "EVENT_COST", "memo": "패키지 디자인 및 금형 개선" },
+              { "type": "modifier", "target": "demand.elasticity_mult", "op": "mul", "value": 0.8, "duration_weeks": 16 }
+            ]
+          },
+          {
+            "id": "hold",
+            "label": "관망",
+            "effects": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "factory_delay",
+      "name": "공장 생산 라인 지연",
+      "category": "supply",
+      "priority": 80,
+      "exclusive_group": "supply_shock",
+      "cooldown_weeks": 12,
+      "max_occurrences": 2,
+      "min_week": 3,
+      "trigger": {
+        "all": [
+          { "metric": "procurement.open_po_qty", "op": ">=", "value": 400 }
+        ]
+      },
+      "hazard": {
+        "base": 0.075,
+        "terms": [],
+        "cap": 0.075
+      },
+      "on_fire": [
+        { "type": "po_delay", "scope": "largest_open", "weeks": 2 }
+      ],
+      "decision": {
+        "deadline_weeks": 1,
+        "default_choice": "wait",
+        "choices": [
+          {
+            "id": "wait",
+            "label": "지연 수용 (잔금도 2주 뒤로)",
+            "effects": []
+          },
+          {
+            "id": "air_freight",
+            "label": "긴급 특송으로 원래 납기 복구",
+            "effects": [
+              { "type": "po_delay", "scope": "largest_open", "weeks": -2 },
+              { "type": "cash", "amount": { "const": 0, "terms": [{ "metric": "procurement.largest_open_po_qty", "coef": -2200 }] }, "entry_type": "EVENT_COST", "memo": "긴급 특송 운임" }
+            ]
+          },
+          {
+            "id": "split",
+            "label": "절반 원래 납기, 절반 +3주 분할 선적",
+            "effects": [
+              { "type": "po_split", "scope": "largest_open", "first_ratio": 0.5, "first_delay": -2, "second_delay": 1 },
+              { "type": "cash", "amount": { "const": -1800000, "terms": [] }, "entry_type": "EVENT_COST", "memo": "긴급 항공·LCL 분할 선적 추가비" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "platform_settlement_hold",
+      "name": "플랫폼 정산 보류 조치",
+      "category": "channel",
+      "priority": 95,
+      "exclusive_group": "channel_crisis",
+      "cooldown_weeks": 16,
+      "max_occurrences": 2,
+      "min_week": 6,
+      "trigger": {
+        "any": [
+          { "metric": "cs.backlog", "op": ">=", "value": 20 },
+          { "metric": "rating.value", "op": "<", "value": 4.08 },
+          { "metric": "sales.lost_4w", "op": ">=", "value": 90 }
+        ]
+      },
+      "hazard": {
+        "base": 0.024,
+        "terms": [],
+        "cap": 0.1
+      },
+      "on_fire": [
+        { "type": "hold_receivables", "window_weeks": 4, "delay_weeks": 5 },
+        { "type": "modifier", "target": "channel.settlement_lag_delta", "op": "add", "value": 2, "duration_weeks": 4 }
+      ],
+      "decision": null
+    },
+    {
+      "id": "platform_penalty",
+      "name": "플랫폼 노출 페널티 및 과태료",
+      "category": "channel",
+      "priority": 100,
+      "exclusive_group": "channel_penalty_group",
+      "cooldown_weeks": 18,
+      "max_occurrences": 2,
+      "min_week": 6,
+      "trigger": {
+        "any": [
+          { "metric": "sales.lost_4w", "op": ">=", "value": 110 },
+          { "metric": "quality.defects_shipped_4w", "op": ">=", "value": 3.2 },
+          { "metric": "rating.value", "op": "<", "value": 4.0 },
+          { "metric": "cs.backlog_age_weeks", "op": ">=", "value": 3 }
+        ]
+      },
+      "hazard": {
+        "base": 0.013,
+        "terms": [],
+        "cap": 0.08
+      },
+      "on_fire": [
+        { "type": "cash", "amount": { "const": -500000, "terms": [] }, "entry_type": "EVENT_COST", "memo": "플랫폼 품질·SLA 페널티 위약금" },
+        { "type": "hold_receivables", "window_weeks": 4, "delay_weeks": 4 },
+        { "type": "modifier", "target": "demand.mult", "op": "mul", "value": 0.78, "duration_weeks": 4 }
+      ],
+      "decision": null
+    }
+  ]
+}

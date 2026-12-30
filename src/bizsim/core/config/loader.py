@@ -22,6 +22,7 @@ from bizsim.core.config.models import (
     DemandBalance,
     EventDefinition,
     EventsConfig,
+    FinancingSpec,
     FixedCostSpec,
     HazardSpec,
     InitialInventorySpec,
@@ -31,6 +32,7 @@ from bizsim.core.config.models import (
     NegotiationBoundsSpec,
     OpsBalance,
     ProductSpec,
+    PromotionBalance,
     QualityBalance,
     ReputationBalance,
     ReturnsBalance,
@@ -363,6 +365,19 @@ def _parse_scenario(raw: dict[str, Any]) -> ScenarioConfig:
         max_lead_time_weeks=_req_int(neg_raw, "max_lead_time_weeks", f"{p}.negotiation_bounds", 1),
     )
 
+    fin_raw = raw.get("financing")
+    if fin_raw is None:
+        financing = FinancingSpec()
+    else:
+        financing = FinancingSpec(
+            factoring_enabled=_req_bool(fin_raw, "factoring_enabled", f"{p}.financing"),
+            factoring_fee_rate=_req_num(fin_raw, "factoring_fee_rate", f"{p}.financing", 0.0, 0.5),
+            factoring_max_ratio=_req_num(fin_raw, "factoring_max_ratio", f"{p}.financing", 0.0, 1.0),
+            overdraft_weekly_interest_rate=_req_num(
+                fin_raw, "overdraft_weekly_interest_rate", f"{p}.financing", 0.0, 0.2
+            ),
+        )
+
     return ScenarioConfig(
         scenario_id=_req_str(raw, "scenario_id", p),
         horizon_weeks=_req_int(raw, "horizon_weeks", p, 1),
@@ -375,6 +390,7 @@ def _parse_scenario(raw: dict[str, Any]) -> ScenarioConfig:
         vat=vat,
         time=time_spec,
         negotiation_bounds=neg_bounds,
+        financing=financing,
     )
 
 
@@ -523,6 +539,28 @@ def _parse_balance(raw: dict[str, Any], horizon_weeks: int) -> BalanceConfig:
         min_cs_ticket_mult=_req_num(mod_raw, "min_cs_ticket_mult", f"{p}.modifiers", 0.01),
     )
 
+    promo_raw = raw.get("promotion")
+    if promo_raw is None:
+        promotion = PromotionBalance()
+    else:
+        allowed_raw = _req(promo_raw, "allowed_discounts", f"{p}.promotion")
+        if not isinstance(allowed_raw, list) or not allowed_raw:
+            raise ConfigError("promotion.allowed_discounts는 1개 이상 정수 리스트여야 함")
+        allowed_tuple = tuple(int(x) for x in allowed_raw)
+        if 0 not in allowed_tuple:
+            allowed_tuple = (0,) + allowed_tuple
+        promotion = PromotionBalance(
+            enabled=_req_bool(promo_raw, "enabled", f"{p}.promotion"),
+            allowed_discounts=allowed_tuple,
+            demand_boost_per_10pct=_req_num(promo_raw, "demand_boost_per_10pct", f"{p}.promotion", 0.0),
+            heavy_discount_threshold_pct=_req_int(
+                promo_raw, "heavy_discount_threshold_pct", f"{p}.promotion", 1
+            ),
+            heavy_discount_rating_delta=_req_num(
+                promo_raw, "heavy_discount_rating_delta", f"{p}.promotion", -1.0, 0.0
+            ),
+        )
+
     return BalanceConfig(
         history_window=_req_int(raw, "history_window", p, 4),
         rolling_window_weeks=_req_int(raw, "rolling_window_weeks", p, 1),
@@ -540,6 +578,7 @@ def _parse_balance(raw: dict[str, Any], horizon_weeks: int) -> BalanceConfig:
         automation=automation,
         b2b=b2b,
         modifiers=modifiers,
+        promotion=promotion,
     )
 
 

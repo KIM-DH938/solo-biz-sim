@@ -159,6 +159,17 @@
         "min_lead_time_weeks": { "type": "integer", "minimum": 1 },
         "max_lead_time_weeks": { "type": "integer", "minimum": 1 }
       }
+    },
+    "financing": {
+      "type": "object",
+      "required": ["factoring_enabled", "factoring_fee_rate", "factoring_max_ratio", "overdraft_weekly_interest_rate"],
+      "additionalProperties": false,
+      "properties": {
+        "factoring_enabled": { "type": "boolean" },
+        "factoring_fee_rate": { "type": "number", "minimum": 0, "maximum": 0.5 },
+        "factoring_max_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "overdraft_weekly_interest_rate": { "type": "number", "minimum": 0, "maximum": 0.2 }
+      }
     }
   }
 }

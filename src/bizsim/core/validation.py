@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from bizsim.core.config.models import Config
 from bizsim.core.errors import ValidationIssue
+from bizsim.core.money import krw
 from bizsim.core.preview import preview_week
 from bizsim.core.state.action import WeeklyAction
 from bizsim.core.state.company import CompanyState, RunStatus
@@ -73,9 +74,46 @@ def validate_action(
                 )
             )
 
-    # V04: 광고비 및 발주 MOQ/공급사 검증
+    # V03b: 재고 떨이 프로모션 할인율 검증
+    if action.promo_discount_pct != 0:
+        promo_cfg = config.balance.promotion
+        if not promo_cfg.enabled:
+            issues.append(
+                ValidationIssue("V03", "promo_discount_pct", "현재 시나리오에서는 떨이 프로모션을 지원하지 않습니다.")
+            )
+        elif action.promo_discount_pct not in promo_cfg.allowed_discounts:
+            issues.append(
+                ValidationIssue(
+                    "V03",
+                    "promo_discount_pct",
+                    f"허용되지 않는 프로모션 할인율({action.promo_discount_pct}%)입니다.",
+                )
+            )
+
+    # V04: 광고비, 빠른정산(팩토링) 및 발주 MOQ/공급사 검증
     if action.ad_budget < 0:
         issues.append(ValidationIssue("V04", "ad_budget", "광고비는 0 이상이어야 합니다."))
+
+    fin_cfg = config.scenario.financing
+    factoring_net_in = 0
+    if action.factoring_amount < 0:
+        issues.append(ValidationIssue("V04", "factoring_amount", "빠른정산 신청 금액은 0 이상이어야 합니다."))
+    elif action.factoring_amount > 0:
+        if not fin_cfg.factoring_enabled:
+            issues.append(
+                ValidationIssue("V04", "factoring_amount", "현재 시나리오에서는 미수금 빠른정산(팩토링)이 비활성화되어 있습니다.")
+            )
+        elif action.factoring_amount > preview.max_factorable_amount:
+            issues.append(
+                ValidationIssue(
+                    "V04",
+                    "factoring_amount",
+                    f"빠른정산 신청액({action.factoring_amount:,}원)이 한도({preview.max_factorable_amount:,}원)를 초과했습니다.",
+                )
+            )
+        else:
+            fac_fee = krw(action.factoring_amount * fin_cfg.factoring_fee_rate)
+            factoring_net_in = action.factoring_amount - fac_fee
 
     total_po_deposit = 0
     for idx, req in enumerate(action.purchase_orders):
@@ -165,8 +203,9 @@ def validate_action(
         else max(0, action.ad_budget)
     )
     voluntary_total = total_po_deposit + effective_ad
-    if voluntary_total > 0 and not preview.will_bankrupt_before_decision:
-        cash_available = preview.cash_after_mandatory + decision_cash_delta
+    will_survive_s3 = (preview.cash_after_mandatory + factoring_net_in) >= config.scenario.bankruptcy.threshold
+    if voluntary_total > 0 and will_survive_s3:
+        cash_available = preview.cash_after_mandatory + factoring_net_in + decision_cash_delta
         threshold = config.scenario.bankruptcy.threshold
         if cash_available - voluntary_total < threshold:
             issues.append(
@@ -175,7 +214,7 @@ def validate_action(
                     "voluntary_outflow",
                     (
                         f"자발적 지출 합계(선금 {total_po_deposit:,}원 + 광고 {effective_ad:,}원 = {voluntary_total:,}원)가 "
-                        f"가용 현금({cash_available:,}원)을 초과합니다."
+                        f"가용 여력({cash_available - threshold:,}원)을 초과합니다."
                     ),
                 )
             )

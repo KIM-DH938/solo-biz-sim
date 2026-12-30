@@ -524,6 +524,8 @@ def action_to_dict(action: WeeklyAction) -> dict[str, Any]:
         "decisions": [
             {"instance_id": d.instance_id, "choice_id": d.choice_id} for d in action.decisions
         ],
+        "factoring_amount": int(action.factoring_amount),
+        "promo_discount_pct": int(action.promo_discount_pct),
     }
 
 
@@ -562,6 +564,8 @@ def action_from_dict(data: dict[str, Any]) -> WeeklyAction:
         ad_budget=int(data.get("ad_budget", 0)),
         purchase_orders=pos,
         decisions=decs,
+        factoring_amount=int(data.get("factoring_amount", 0)),
+        promo_discount_pct=int(data.get("promo_discount_pct", 0)),
     )
 
 

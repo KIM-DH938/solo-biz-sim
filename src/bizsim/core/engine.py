@@ -4,6 +4,7 @@ from __future__ import annotations
 from bizsim.core.config.models import Config
 from bizsim.core.errors import ActionValidationError, GameOverError, InvariantViolation
 from bizsim.core.events import engine as events_engine
+from bizsim.core.money import krw
 from bizsim.core.rng import RngFactory
 from bizsim.core.scoring import compute_net_worth
 from bizsim.core.state.action import WeeklyAction
@@ -215,14 +216,23 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
 
     modifiers.expire_modifiers_and_flags(s, week)
 
-    # S2: 만기 입금 정산
+    # S2: 만기 입금 정산 및 긴급 미수금 빠른정산(팩토링)
     cashflow.settle_due_inflows(s, week)
+    if action.factoring_amount > 0:
+        fac_gross, fac_fee, _ = cashflow.apply_factoring(s, week, action.factoring_amount, config)
+        if fac_gross > 0:
+            warnings.append(
+                f"미수금 빠른정산 {fac_gross:,}원 조기 현금화 완료 (수수료 {fac_fee:,}원 차감)."
+            )
 
-    # S3: 강제 출금 (① 고정비/구독료 ② 배송비 등 만기 지급금 ③ PO 잔금 ④ 반기 부가세)
+    # S3: 강제 출금 (① 고정비/구독료 ② 배송비 등 만기 지급금 ③ PO 잔금 ④ 반기 부가세 ⑤ 마이너스 한도 이자)
     cashflow.apply_fixed_costs(s, week, config)
     cashflow.settle_due_mandatory_outflows(s, week, exclude_types=(EntryType.PO_BALANCE,))
     cashflow.settle_due_mandatory_outflows(s, week, include_only_types=(EntryType.PO_BALANCE,))
     tax.settle_vat_if_due(s, week, config)
+    od_interest = cashflow.apply_overdraft_interest(s, week, config)
+    if od_interest > 0:
+        warnings.append(f"긴급 마이너스 한도 사용으로 주간 이자 {od_interest:,}원이 부과되었습니다.")
 
     # B1: 파산 판정 #1 (강제 출금 직후)
     if cashflow.check_bankruptcy(s, week, "S3_MANDATORY_OUTFLOW", config):
@@ -330,9 +340,21 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
     # S8: 품질 검수
     quality.run_qa_inspection(s, week, tb.effective.qa, config)
 
-    # S9: 마케팅·수요·B2B 연산
+    # S9: 마케팅·수요·B2B 연산 (재고 떨이 프로모션 일시 할인 반영)
     mkt = marketing.update_marketing_state(s, ad_res.ad_spend_net, tb.effective.marketing, config)
-    demand_mult = modifiers.effective_value(s, "demand.mult", 1.0, config)
+    saved_base_price = s.price
+    promo_cfg = config.balance.promotion
+    promo_pct = action.promo_discount_pct if (promo_cfg.enabled and action.promo_discount_pct > 0) else 0
+    promo_demand_mult = 1.0
+    if promo_pct > 0:
+        s.price = max(
+            config.scenario.product.min_price,
+            krw(saved_base_price * (1.0 - promo_pct / 100.0)),
+        )
+        promo_demand_mult = 1.0 + promo_cfg.demand_boost_per_10pct * (promo_pct / 10.0)
+        warnings.append(f"당주 재고 떨이 프로모션(-{promo_pct}%) 적용: 실효 판매가 {s.price:,}원.")
+
+    demand_mult = modifiers.effective_value(s, "demand.mult", 1.0, config) * promo_demand_mult
     elasticity_mult = modifiers.effective_value(s, "demand.elasticity_mult", 1.0, config)
     comp_count = modifiers.effective_value(
         s, "market.competitor_count", float(s.market.competitor_count_base), config
@@ -372,6 +394,15 @@ def run_week(state: CompanyState, action: WeeklyAction, config: Config) -> WeekR
         demand=dem_bd,
         config=config,
     )
+    # 1주 프로모션 종료 후 기본 판매가 원복 및 과도한 떨이 시 브랜드 희석 반영
+    if promo_pct > 0:
+        s.price = saved_base_price
+        if promo_pct >= promo_cfg.heavy_discount_threshold_pct and promo_cfg.heavy_discount_rating_delta != 0.0:
+            r_cfg = config.balance.reputation
+            s.customer.rating = max(
+                r_cfg.rating_min,
+                min(r_cfg.rating_max, s.customer.rating + promo_cfg.heavy_discount_rating_delta),
+            )
     if sales_out.restock_qty > 0:
         inventory.restock_returned(s, sales_out.restock_qty)
     warnings.extend(sales_out.warnings)

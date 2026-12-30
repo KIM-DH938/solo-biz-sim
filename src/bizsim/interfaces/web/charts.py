@@ -161,15 +161,30 @@ def build_cash_cliff_chart(
                 )
             )
 
+    thresh_label = (
+        f"파산선({bankruptcy_threshold // 10000:,}만)"
+        if bankruptcy_threshold < 0
+        else "파산선(0원)"
+    )
     fig.add_hline(
         y=bankruptcy_threshold,
         line_dash="dot",
         line_color="#EF4444",
         line_width=1.6,
-        annotation_text="파산선(0원)",
+        annotation_text=thresh_label,
         annotation_position="bottom right",
         annotation_font=dict(color="#FCA5A5", size=10),
     )
+    if bankruptcy_threshold < 0:
+        fig.add_hline(
+            y=0,
+            line_dash="dash",
+            line_color="#F59E0B",
+            line_width=1.2,
+            annotation_text="마이너스 구간(이자 발생)",
+            annotation_position="top right",
+            annotation_font=dict(color="#FCD34D", size=9),
+        )
 
     min_val = min(ending_cash + ([v for _, v in simulated_forecast] if simulated_forecast else []))
     if min_val < bankruptcy_threshold:

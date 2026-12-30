@@ -56,6 +56,25 @@ def _set_widget_value(key: str, value: int) -> None:
     st.session_state[key] = value
 
 
+def _build_po_qty_options(moq: int) -> list[int]:
+    """공장 MOQ부터 50개 단위 정밀 구간을 포함한 발주 수량 선택지를 생성한다."""
+    opts: list[int] = [0, moq]
+    first_grid = ((moq // 50) + 1) * 50
+    q = first_grid
+    fine_limit = max(moq + 300, 500)
+    while q <= fine_limit:
+        if q not in opts:
+            opts.append(q)
+        q += 50
+    coarse_limit = max(moq * 4, 1600)
+    q = ((fine_limit // 100) + 1) * 100
+    while q <= coarse_limit:
+        if q not in opts:
+            opts.append(q)
+        q += 100 if q < 1000 else 200
+    return opts
+
+
 def render_sidebar(controller: WebDashboardController) -> str | None:
     """사이드바(새 게임 시작, 저장된 게임 불러오기, 타임머신, JSON 백업·복원)를 렌더링한다."""
     st.sidebar.markdown("## 🧭 CEO 관제실 메뉴")
@@ -66,15 +85,14 @@ def render_sidebar(controller: WebDashboardController) -> str | None:
 
     # 1) 새 게임 시작
     with st.sidebar.expander("🚀 새 게임 시작", expanded=(active_run_id is None)):
-        scen_labels = {
-            s.scenario_id: f"{s.scenario_id} · {s.product_name}" for s in scenarios
-        }
+        scen_map = {s.scenario_id: s for s in scenarios}
         selected_scen = st.selectbox(
-            "시나리오 선택",
+            "난이도 · 시나리오 선택",
             options=[s.scenario_id for s in scenarios],
-            format_func=lambda sid: scen_labels.get(sid, sid),
+            format_func=lambda sid: scen_map[sid].difficulty_label,
             key="sb_scenario_id",
         )
+        st.caption(scen_map[selected_scen].description)
         company_name = st.text_input(
             "회사명",
             value=st.session_state.get("sb_company_name", "스마트후드랩"),
@@ -284,14 +302,15 @@ def render_mobile_quick_menu(controller: WebDashboardController, vm: CockpitVM) 
 
 
 def render_welcome_screen(controller: WebDashboardController) -> None:
-    """활성 런이 없을 때 CEO War Room 초기 안내 및 빠른 시작 화면을 렌더링한다."""
-    scen = controller.list_scenarios()[0]
+    """활성 런이 없을 때 난이도 선택이 포함된 CEO War Room 초기 시작 화면을 렌더링한다."""
+    scenarios = controller.list_scenarios()
+    scen_map = {s.scenario_id: s for s in scenarios}
     st.markdown(
         """
         <div class="wr-header">
           <div>
             <div class="wr-title">🏢 1인 소기업 CEO 경영 관제실</div>
-            <div class="wr-subtitle">52주 턴제 자금흐름·흑자 도산·의사결정 트레이드오프 실전 시뮬레이터 (v1.1)</div>
+            <div class="wr-subtitle">52주 턴제 자금흐름·빠른정산·공장 2원화·CFO 참모 실전 시뮬레이터 (v1.2)</div>
           </div>
           <div class="wr-pill-group"><span class="wr-pill wr-pill-running">MOBILE READY</span></div>
         </div>
@@ -299,33 +318,45 @@ def render_welcome_screen(controller: WebDashboardController) -> None:
         unsafe_allow_html=True,
     )
 
+    chosen_sid = st.radio(
+        "난이도 모드 선택",
+        options=[s.scenario_id for s in scenarios],
+        index=0,
+        format_func=lambda sid: f"{scen_map[sid].difficulty_label} — {scen_map[sid].description}",
+        key="welcome_scenario_id",
+    )
+    scen = scen_map[chosen_sid]
+    od_txt = f"마통 -{scen.overdraft_limit // 10000:,}만" if scen.overdraft_limit > 0 else "무차입(0원 파산)"
+    fac_txt = "빠른정산 ON" if scen.factoring_enabled else "빠른정산 불가"
+    inv_txt = f"초기재고 {scen.initial_inventory_qty:,}개" if scen.initial_inventory_qty > 0 else "초기재고 0개"
+
     st.markdown(
         f"""
         <div class="wr-kpi-grid">
           <div class="wr-kpi-card wr-kpi-ok wr-kpi-span-mobile">
-            <div class="wr-kpi-label">기본 시나리오 · 초기 자본금</div>
+            <div class="wr-kpi-label">{html.escape(scen.difficulty_label)} · 초기 자본금</div>
             <div class="wr-kpi-value">{fmt_krw(scen.initial_cash)}</div>
-            <div class="wr-kpi-sub">{html.escape(scen.product_name)} ({scen.scenario_id}) · 대출 불가 · 0원 미만 파산</div>
+            <div class="wr-kpi-sub">{html.escape(scen.product_name)} · {inv_txt} · {od_txt}</div>
           </div>
           <div class="wr-kpi-card wr-kpi-ok">
-            <div class="wr-kpi-label">판매가 (VAT 포함)</div>
+            <div class="wr-kpi-label">판매가 / 원가</div>
             <div class="wr-kpi-value">{scen.initial_price:,}원</div>
-            <div class="wr-kpi-sub">제조원가 {scen.unit_cost_net:,}원 (별도)</div>
+            <div class="wr-kpi-sub">메인 원가 {scen.unit_cost_net:,}원</div>
           </div>
           <div class="wr-kpi-card wr-kpi-ok">
-            <div class="wr-kpi-label">MOQ · 리드타임</div>
-            <div class="wr-kpi-value">{scen.moq:,}개 / {scen.lead_time_weeks}주</div>
-            <div class="wr-kpi-sub">선금 50% · 입고 잔금 50%</div>
+            <div class="wr-kpi-label">공급 공장 · MOQ</div>
+            <div class="wr-kpi-value">{scen.supplier_count}곳 · {scen.moq:,}개</div>
+            <div class="wr-kpi-sub">{'소량 급행 공장(2주) 지원' if scen.supplier_count > 1 else '단일 공장 (3주)'}</div>
           </div>
           <div class="wr-kpi-card wr-kpi-ok">
-            <div class="wr-kpi-label">정산 시차</div>
-            <div class="wr-kpi-value">B2C 3주 · B2B 8주</div>
-            <div class="wr-kpi-sub">장부 흑자여도 현금 고갈 시 도산</div>
+            <div class="wr-kpi-label">현금 방어 수단</div>
+            <div class="wr-kpi-value">{fac_txt}</div>
+            <div class="wr-kpi-sub">{od_txt}</div>
           </div>
           <div class="wr-kpi-card wr-kpi-ok">
             <div class="wr-kpi-label">대표 시간 제약</div>
             <div class="wr-kpi-value">주 50시간</div>
-            <div class="wr-kpi-sub">CS 백로그 강제 차감 · 자동화 절감</div>
+            <div class="wr-kpi-sub">CS 강제 차감 · 자동화 절감</div>
           </div>
         </div>
         """,
@@ -346,7 +377,7 @@ def render_welcome_screen(controller: WebDashboardController) -> None:
             st.session_state["last_turn_narratives"] = []
             st.rerun()
 
-    st.caption("📱 안드로이드 크롬 우측 상단 메뉴(⋮) → '홈 화면에 추가'를 누르면 앱처럼 전체 화면으로 즐길 수 있습니다.")
+    st.caption("📱 안드로이드 Chrome 메뉴(⋮) → '설치 및 바로가기 만들기'를 누르면 홈 화면에서 앱처럼 바로 실행할 수 있습니다.")
 
 
 def render_header(vm: CockpitVM) -> None:
@@ -384,14 +415,20 @@ def render_kpi_strip(vm: CockpitVM) -> None:
         else status_korean(vm.state.status.value)
     )
 
-    cash_cls = "wr-kpi-danger" if vm.cash_low_warning else "wr-kpi-ok"
-    cash_val_cls = "wr-kpi-value-danger" if vm.cash_low_warning else ""
+    cash_cls = "wr-kpi-danger" if (vm.cash_low_warning or vm.overdraft_used > 0) else "wr-kpi-ok"
+    cash_val_cls = "wr-kpi-value-danger" if (vm.cash_low_warning or vm.overdraft_used > 0) else ""
     if vm.cash_delta_prev_week is None:
         cash_delta_html = "초기 자본금 기준"
     else:
         dcls = "wr-delta-pos" if vm.cash_delta_prev_week >= 0 else "wr-delta-neg"
         cash_delta_html = f"전주 <span class='{dcls}'>{fmt_krw(vm.cash_delta_prev_week, signed=True)}</span>"
-    warn_tag = " · ⚠️ 500만 미만" if vm.cash_low_warning else ""
+    if vm.overdraft_used > 0:
+        warn_tag = f" · 🚨 마통 사용 ({fmt_krw_compact(vm.available_liquidity)} 남음)"
+    elif vm.cash_low_warning:
+        warn_tag = " · ⚠️ 500만 미만"
+    else:
+        warn_tag = ""
+    od_sub = f" · 마통 한도 {fmt_krw_compact(vm.overdraft_limit)}" if vm.overdraft_limit > 0 else ""
 
     if vm.net_worth_delta_prev_week is None:
         nw_delta_html = f"영업이익 {fmt_krw_compact(vm.operating_profit_cum, signed=True)}"
@@ -414,7 +451,7 @@ def render_kpi_strip(vm: CockpitVM) -> None:
           <div class="wr-kpi-card {cash_cls} wr-kpi-span-mobile">
             <div class="wr-kpi-label">현금 잔고{warn_tag}</div>
             <div class="wr-kpi-value {cash_val_cls}">{fmt_krw(vm.cash)}</div>
-            <div class="wr-kpi-sub">{cash_delta_html}<br/>미수금 {fmt_krw_compact(vm.receivables)} · 부가세 {fmt_krw_compact(vm.vat_payable)}</div>
+            <div class="wr-kpi-sub">{cash_delta_html}{od_sub}<br/>미수금 {fmt_krw_compact(vm.receivables)} · 부가세 {fmt_krw_compact(vm.vat_payable)}</div>
           </div>
           <div class="wr-kpi-card wr-kpi-ok">
             <div class="wr-kpi-label">순자산</div>
@@ -545,7 +582,6 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
         st.markdown(f'<div class="wr-section-title">🎛️ W{vm.next_week:02d} 주간 의사결정</div>', unsafe_allow_html=True)
 
         prod = vm.config.scenario.product
-        sup = vm.config.scenario.suppliers[0]
         wk_prefix = f"{vm.run_id}_w{vm.next_week}"
         ad_key = f"ad_{wk_prefix}"
 
@@ -590,15 +626,87 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
         if vm.preview.sellable_stock_after_arrival == 0 and vm.config.balance.ads.auto_pause_on_stockout:
             st.caption("입고 후 판매 가능 재고가 0개이므로 광고비는 자동 일시중지(0원 집행)됩니다.")
 
-        moq = sup.moq
-        po_options = [0, moq, moq * 2, moq * 3, moq * 4, moq * 5]
+        # 1주 재고 떨이 프로모션 (활성 시나리오에서만 표시)
+        promo_pct = 0
+        if vm.promotion_enabled and len(vm.promo_discounts) > 1:
+            promo_pct = int(
+                st.radio(
+                    "🔥 이번 주 재고 떨이 프로모션 (1주 한정, 다음 주 정가 복귀)",
+                    options=list(vm.promo_discounts),
+                    index=0,
+                    horizontal=True,
+                    format_func=lambda p: "정가 (0%)" if p == 0 else f"-{p}% 떨이",
+                    key=f"promo_{wk_prefix}",
+                )
+            )
+
+        # 공장 2원화 선택 + 50개 단위 세밀 발주
+        sup_map = {s.supplier_id: s for s in vm.suppliers}
+        if len(vm.suppliers) > 1:
+            selected_sup_id = st.radio(
+                "🏭 발주 공장 선택 (저단가 대량 vs 소량 급행)",
+                options=[s.supplier_id for s in vm.suppliers],
+                index=0,
+                format_func=lambda sid: (
+                    f"{sup_map[sid].name} · 단가 {sup_map[sid].unit_cost_net:,}원 · MOQ {sup_map[sid].moq}개"
+                ),
+                key=f"sup_{wk_prefix}",
+            )
+            sup_vm = sup_map[selected_sup_id]
+        else:
+            sup_vm = vm.suppliers[0]
+            selected_sup_id = sup_vm.supplier_id
+
+        po_options = _build_po_qty_options(sup_vm.moq)
+        po_key = f"po_qty_{wk_prefix}"
+        if po_key in st.session_state and st.session_state[po_key] not in po_options:
+            st.session_state[po_key] = 0
         po_qty = st.select_slider(
-            f"신규 공장 발주 ({sup.name}, MOQ {moq:,}개 단위)",
+            f"신규 공장 발주 수량 (50개 단위 정밀 조절 · MOQ {sup_vm.moq:,}개 · {sup_vm.lead_time_weeks}주 납기)",
             options=po_options,
             value=0,
-            format_func=lambda q: "발주 안 함 (0개)" if q == 0 else f"{q:,}개 ({q // moq}×MOQ)",
-            key=f"po_qty_{wk_prefix}",
+            format_func=lambda q: "발주 안 함 (0개)" if q == 0 else f"{q:,}개",
+            key=po_key,
         )
+
+        # 긴급 현금 방어: 미수금 빠른정산(팩토링)
+        factoring_val = 0
+        if vm.factoring_enabled:
+            max_fac = vm.max_factorable_amount
+            fee_pct = vm.factoring_fee_rate * 100.0
+            st.markdown(f"#### 💳 미수금 빠른정산 (팩토링 · 수수료 {fee_pct:.1f}%)")
+            if max_fac <= 0:
+                st.caption("즉시 현금화할 정산대기 미수금이 아직 없습니다.")
+            else:
+                fac_key = f"fac_{wk_prefix}"
+                if fac_key not in st.session_state:
+                    st.session_state[fac_key] = 0
+                if int(st.session_state[fac_key]) > max_fac:
+                    st.session_state[fac_key] = max_fac
+                fac_step = min(100_000, max_fac)
+                factoring_val = int(
+                    st.slider(
+                        f"즉시 조기 정산 신청액 (최대 {fmt_krw(max_fac)})",
+                        min_value=0,
+                        max_value=max_fac,
+                        step=fac_step,
+                        key=fac_key,
+                    )
+                )
+                fc1, fc2, fc3 = st.columns(3)
+                for fcol, famt, flbl in (
+                    (fc1, 0, "미사용"),
+                    (fc2, (max_fac // 2 // fac_step) * fac_step, "50% 정산"),
+                    (fc3, max_fac, "최대 정산"),
+                ):
+                    with fcol:
+                        st.button(
+                            flbl,
+                            width="stretch",
+                            key=f"fac_pre_{wk_prefix}_{flbl}",
+                            on_click=_set_widget_value,
+                            args=(fac_key, famt),
+                        )
 
         # 주 50시간 배분 슬라이더 (필수 운영 & 전주 백로그 CS 강제 차감 잠금)
         tb = vm.time_budget
@@ -716,27 +824,80 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
             automation_hours=allocated_map["automation"],
             decision_choices=selected_decisions,
             forecast_horizon=horizon_weeks,
+            supplier_id=selected_sup_id,
+            factoring_amount=factoring_val,
+            promo_discount_pct=promo_pct,
         )
 
         if eval_res.po_estimate is not None:
             pe = eval_res.po_estimate
             st.info(
-                f"📦 **발주 요약 ({pe.qty:,}개 · 단가 {pe.unit_cost_net:,}원)**\n\n"
+                f"📦 **발주 요약 · {pe.supplier_name} ({pe.qty:,}개 · 단가 {pe.unit_cost_net:,}원)**\n\n"
                 f"- 즉시 선금 50% (W{vm.next_week:02d}): **{fmt_krw(pe.deposit_amount)}**\n"
                 f"- 입고 잔금 50% (W{pe.arrival_week:02d}): **{fmt_krw(pe.balance_amount)}**\n"
                 f"- 총 발주액 (VAT 포함): {fmt_krw(pe.total_net + pe.total_vat)}"
             )
 
+        # 실시간 CFO 참모 예측 HUD
+        if eval_res.impact is not None:
+            imp = eval_res.impact
+            wos_str = (
+                f"{imp.inventory_weeks_of_supply:.1f}주치"
+                if imp.inventory_weeks_of_supply is not None
+                else ("재고 0개" if imp.stock_after_arrival == 0 else "수요 없음")
+            )
+            roas_str = f"ROAS {imp.expected_roas:.2f}x" if imp.expected_roas is not None else "광고 미집행"
+            qa_str = f"{imp.qa_expected_inspected:,}/{imp.uninspected_after_arrival:,}개"
+            lost_badge = f" · 품절 -{imp.expected_b2c_lost:,}" if imp.expected_b2c_lost > 0 else ""
+            tips_html = "".join(f"<div class='wr-cfo-tip'>💡 {html.escape(tip)}</div>" for tip in eval_res.cfo_advice)
+            st.markdown(
+                f"""
+                <div class="wr-cfo-box">
+                  <div class="wr-cfo-title">🎯 CFO 실시간 예측 참모 (W{vm.next_week:02d} 기대값 · 노이즈 제외)</div>
+                  <div class="wr-cfo-grid">
+                    <div class="wr-cfo-cell">
+                      <div class="wr-cfo-label">예상 판매 (실효가 {imp.effective_b2c_price:,}원)</div>
+                      <div class="wr-cfo-val">B2C {imp.expected_b2c_sold:,} · B2B {imp.expected_b2b_shipped:,}</div>
+                      <div class="wr-cfo-sub">예상 수요 {imp.expected_b2c_demand:,}개{lost_badge}</div>
+                    </div>
+                    <div class="wr-cfo-cell">
+                      <div class="wr-cfo-label">재고 소진 주수 (입고 후 {imp.stock_after_arrival:,}개)</div>
+                      <div class="wr-cfo-val">{wos_str}</div>
+                      <div class="wr-cfo-sub">대당 공헌이익 {imp.unit_contribution_margin:,}원</div>
+                    </div>
+                    <div class="wr-cfo-cell">
+                      <div class="wr-cfo-label">QA 검수 / 광고 효과</div>
+                      <div class="wr-cfo-val">QA {qa_str}</div>
+                      <div class="wr-cfo-sub">광고 +{imp.expected_ad_units:.0f}개 · {roas_str}</div>
+                    </div>
+                    <div class="wr-cfo-cell">
+                      <div class="wr-cfo-label">당주 예상 순매출 / 영업이익</div>
+                      <div class="wr-cfo-val">{fmt_krw_compact(imp.expected_revenue_net)} / {fmt_krw_compact(imp.expected_operating_profit_week, signed=True)}</div>
+                      <div class="wr-cfo-sub">빠른정산 순유입 {fmt_krw_compact(imp.factoring_net_in, signed=True)}</div>
+                    </div>
+                  </div>
+                  {tips_html}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
         sim_min = min((b for _, b in eval_res.simulated_forecast), default=eval_res.projected_cash_end_next_week)
         cliff_note = (
-            f"<div class='wr-lock-row' style='color:#FCA5A5;'><span>🚨 향후 {horizon_weeks}주 최저 예상 잔고</span><span class='wr-mono'><b>{fmt_krw(sim_min)}</b></span></div>"
-            if sim_min < vm.config.scenario.bankruptcy.threshold
+            f"<div class='wr-lock-row' style='color:#FCA5A5;'><span>🚨 향후 {horizon_weeks}주 최저 예상 잔고 (파산선 {fmt_krw_compact(vm.bankruptcy_threshold)})</span><span class='wr-mono'><b>{fmt_krw(sim_min)}</b></span></div>"
+            if sim_min < vm.bankruptcy_threshold
+            else ""
+        )
+        fac_row = (
+            f"<div class='wr-lock-row' style='color:#6EE7B7;'><span>빠른정산 조기 현금화 (수수료 차감 후)</span><span class='wr-mono'>{fmt_krw(eval_res.impact.factoring_net_in, signed=True)}</span></div>"
+            if (eval_res.impact is not None and eval_res.impact.factoring_net_in > 0)
             else ""
         )
         st.markdown(
             f"""
             <div class="wr-lock-box">
               <div class="wr-lock-row"><span>강제 출금 후 현금</span><span class="wr-mono">{fmt_krw(vm.preview.cash_after_mandatory)}</span></div>
+              {fac_row}
               <div class="wr-lock-row"><span>이벤트 현금 영향</span><span class="wr-mono">{fmt_krw(eval_res.decision_cash_delta, signed=True)}</span></div>
               <div class="wr-lock-row"><span>자발적 지출 (선금+광고)</span><span class="wr-mono">{fmt_krw(-eval_res.voluntary_outflow_total, signed=True)}</span></div>
               <div class="wr-lock-row" style="border-top:1px solid #24324D; margin-top:4px; padding-top:4px; color:#F8FAFC;">
@@ -754,9 +915,13 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
         for warn in eval_res.warnings:
             st.warning(f"[{warn.code}] {warn.message}")
 
+        will_bankrupt_even_with_fac = (
+            eval_res.impact is not None
+            and eval_res.impact.cash_after_mandatory_with_factoring < vm.bankruptcy_threshold
+        )
         submit_label = (
             f"💥 W{vm.next_week:02d} 실행 (파산 예정 확인)"
-            if vm.preview.will_bankrupt_before_decision
+            if will_bankrupt_even_with_fac
             else f"▶ W{vm.next_week:02d} 이번 주 실행 (Next Week)"
         )
         if st.button(
@@ -809,10 +974,11 @@ def render_cockpit_tab(controller: WebDashboardController, vm: CockpitVM) -> Non
                 else "🚨 현금 절벽 파산 위험 경고"
             )
             src_txt = "확정 스케줄 기준" if base_cliff_weeks else "초안 발주·지출 반영 시"
+            th_label = fmt_krw_compact(threshold) if threshold < 0 else "0원"
             st.markdown(
                 f"""
                 <div class="wr-alert-cliff">
-                  <strong>{title_txt} ({src_txt} · W{cliff_w:02d} 0원 하회 예상)</strong><br/>
+                  <strong>{title_txt} ({src_txt} · W{cliff_w:02d} 파산선 {th_label} 하회 예상)</strong><br/>
                   최저 예상 잔고 <b>{fmt_krw(min_sim)}</b> | 미수금 <b>{fmt_krw(vm.receivables)}</b> | 누적 영업이익 <b>{fmt_krw(vm.operating_profit_cum, signed=True)}</b>
                 </div>
                 """,

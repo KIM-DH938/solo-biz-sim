@@ -105,6 +105,14 @@ class NegotiationBoundsSpec:
 
 
 @dataclass(frozen=True)
+class FinancingSpec:
+    factoring_enabled: bool = False
+    factoring_fee_rate: float = 0.04
+    factoring_max_ratio: float = 0.80
+    overdraft_weekly_interest_rate: float = 0.0
+
+
+@dataclass(frozen=True)
 class ScenarioConfig:
     scenario_id: str
     horizon_weeks: int
@@ -117,6 +125,7 @@ class ScenarioConfig:
     vat: VatSpec
     time: TimeSpec
     negotiation_bounds: NegotiationBoundsSpec
+    financing: FinancingSpec = FinancingSpec()
 
     def get_supplier(self, supplier_id: str) -> SupplierSpec | None:
         for supplier in self.suppliers:
@@ -252,6 +261,15 @@ class ModifierBounds:
 
 
 @dataclass(frozen=True)
+class PromotionBalance:
+    enabled: bool = False
+    allowed_discounts: tuple[int, ...] = (0,)
+    demand_boost_per_10pct: float = 0.0
+    heavy_discount_threshold_pct: int = 30
+    heavy_discount_rating_delta: float = 0.0
+
+
+@dataclass(frozen=True)
 class BalanceConfig:
     history_window: int
     rolling_window_weeks: int
@@ -269,6 +287,7 @@ class BalanceConfig:
     automation: AutomationBalance
     b2b: B2BBalance
     modifiers: ModifierBounds
+    promotion: PromotionBalance = PromotionBalance()
 
 
 @dataclass(frozen=True)

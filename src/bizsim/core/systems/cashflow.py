@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from bizsim.core.config.models import Config
-from bizsim.core.money import add_vat
+from bizsim.core.money import add_vat, krw
 from bizsim.core.state.company import BankruptcyInfo, CompanyState, RunStatus
 from bizsim.core.state.ledger import EntryType, FlowClass, LedgerEntry, ScheduledCashFlow
 
@@ -222,6 +222,98 @@ def delay_pending_receivables(
     if held_count > 0:
         state.ledger.schedule.sort(key=lambda x: (x.due_week, x.flow_id))
     return held_count, held_amount
+
+
+def compute_factorable_receivables(state: CompanyState, config: Config) -> int:
+    """빠른정산(팩토링)으로 즉시 현금화 가능한 최대 미수금 한도를 반환한다."""
+    fin = config.scenario.financing
+    if not fin.factoring_enabled:
+        return 0
+    return max(0, krw(state.ledger.receivables_total() * fin.factoring_max_ratio))
+
+
+def apply_factoring(
+    state: CompanyState,
+    week: int,
+    requested_amount: int,
+    config: Config,
+) -> tuple[int, int, int]:
+    """미정산 미수금을 조기 현금화(빠른정산)하고 수수료를 차감한다."""
+    fin = config.scenario.financing
+    req = max(0, int(requested_amount))
+    if req == 0 or not fin.factoring_enabled:
+        return 0, 0, 0
+
+    max_amt = compute_factorable_receivables(state, config)
+    remaining = min(req, max_amt)
+    if remaining <= 0:
+        return 0, 0, 0
+
+    factored_gross = 0
+    new_schedule: list[ScheduledCashFlow] = []
+    for item in state.ledger.schedule:
+        if (
+            remaining > 0
+            and item.flow_class == FlowClass.INFLOW
+            and item.type in (EntryType.SETTLEMENT_IN, EntryType.B2B_SETTLEMENT_IN)
+            and item.amount > 0
+        ):
+            take = min(item.amount, remaining)
+            item.amount -= take
+            remaining -= take
+            factored_gross += take
+            if item.amount > 0:
+                new_schedule.append(item)
+        else:
+            new_schedule.append(item)
+    state.ledger.schedule = new_schedule
+
+    if factored_gross <= 0:
+        return 0, 0, 0
+
+    fee = krw(factored_gross * fin.factoring_fee_rate)
+    post(
+        state=state,
+        week=week,
+        phase="S2_INFLOW",
+        entry_type=EntryType.FACTORING_IN,
+        amount=factored_gross,
+        ref_id=f"fac-w{week:02d}",
+        memo="미수금 빠른정산(팩토링) 조기 입금",
+    )
+    if fee > 0:
+        post(
+            state=state,
+            week=week,
+            phase="S2_INFLOW",
+            entry_type=EntryType.FINANCING_COST,
+            amount=-fee,
+            ref_id=f"fac-fee-w{week:02d}",
+            memo="미수금 빠른정산 수수료",
+        )
+        state.pnl.event_costs += fee
+    return factored_gross, fee, factored_gross - fee
+
+
+def apply_overdraft_interest(state: CompanyState, week: int, config: Config) -> int:
+    """현금 잔고가 음수(긴급 마이너스 한도 사용 중)일 때 주간 금융 이자를 출금한다."""
+    rate = config.scenario.financing.overdraft_weekly_interest_rate
+    if rate <= 0.0 or state.ledger.cash >= 0:
+        return 0
+    interest = krw((-state.ledger.cash) * rate)
+    if interest <= 0:
+        return 0
+    post(
+        state=state,
+        week=week,
+        phase="S3_MANDATORY_OUTFLOW",
+        entry_type=EntryType.FINANCING_COST,
+        amount=-interest,
+        ref_id=f"od-int-w{week:02d}",
+        memo="긴급 마이너스 한도 주간 이자",
+    )
+    state.pnl.event_costs += interest
+    return interest
 
 
 def check_bankruptcy(state: CompanyState, week: int, phase: str, config: Config) -> bool:

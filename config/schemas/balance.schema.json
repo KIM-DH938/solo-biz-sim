@@ -197,6 +197,18 @@
         "min_defect_mult": { "type": "number", "exclusiveMinimum": 0 },
         "min_cs_ticket_mult": { "type": "number", "exclusiveMinimum": 0 }
       }
+    },
+    "promotion": {
+      "type": "object",
+      "required": ["enabled", "allowed_discounts", "demand_boost_per_10pct", "heavy_discount_threshold_pct", "heavy_discount_rating_delta"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowed_discounts": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 70 }, "minItems": 1 },
+        "demand_boost_per_10pct": { "type": "number", "minimum": 0 },
+        "heavy_discount_threshold_pct": { "type": "integer", "minimum": 1, "maximum": 70 },
+        "heavy_discount_rating_delta": { "type": "number", "minimum": -1.0, "maximum": 0.0 }
+      }
     }
   }
 }
