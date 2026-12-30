@@ -1040,3 +1040,89 @@ canvas#battleCanvas {
   text-align: center;
   margin-bottom: 11px;
 }
+
+.sub-tabs-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.build-card {
+  background: #0C1528;
+  border: 1.5px solid #2D436B;
+  border-radius: 9px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.build-card.ready {
+  border-color: var(--cyan);
+  background: rgba(14, 165, 233, 0.11);
+}
+
+.build-card.built {
+  border-color: var(--green);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.build-card.locked {
+  opacity: 0.72;
+}
+
+.tag-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #1E2E4D;
+  color: #BAE6FD;
+}
+
+.tag-badge.gold { background: rgba(250, 204, 21, 0.22); color: #FEF08A; }
+.tag-badge.red  { background: rgba(239, 68, 68, 0.26); color: #FECACA; }
+.tag-badge.green{ background: rgba(16, 185, 129, 0.25); color: #A7F3D0; }
+
+.growth-chart-box {
+  background: #09101E;
+  border: 1.5px solid #283A5C;
+  border-radius: 8px;
+  padding: 8px;
+  margin-top: 6px;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: #CBD8EB;
+  margin-top: 5px;
+}
+
+.timeline-item {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #203152;
+  font-size: 12px;
+}
+
+.timeline-item:last-child { border-bottom: none; }
+.timeline-wk {
+  flex: 0 0 36px;
+  color: var(--cyan);
+  font-weight: 800;
+}
+
+.payday-tag {
+  display: inline-block;
+  font-size: 9.5px;
+  background: rgba(245, 158, 11, 0.28);
+  color: #FEF08A;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-top: 2px;
+}
+

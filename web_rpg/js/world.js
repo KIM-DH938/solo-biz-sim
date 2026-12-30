@@ -5,7 +5,7 @@ window.BizWorld = (() => {
 
   const STATIONS = [
     { id: "cs",        label: "CS·고객",    panel: "tasks",   x: 56,  y: 96,  rx: 22, ry: 64, rw: 68, rh: 42 },
-    { id: "desk",      label: "대표·성장",   panel: "hero",    x: 152, y: 102, rx: 118, ry: 70, rw: 68, rh: 44 },
+    { id: "desk",      label: "구축·성장",   panel: "hero",    x: 152, y: 102, rx: 118, ry: 70, rw: 68, rh: 44 },
     { id: "cfo",       label: "CFO·재무",    panel: "finance", x: 248, y: 94,  rx: 210, ry: 62, rw: 82, rh: 40 },
     { id: "studio",    label: "촬영·마케팅", panel: "tasks",   x: 60,  y: 170, rx: 20, ry: 138, rw: 78, rh: 52 },
     { id: "b2b",       label: "B2B 미팅",    panel: "tasks",   x: 162, y: 170, rx: 122, ry: 140, rw: 76, rh: 48 },
@@ -41,6 +41,7 @@ window.BizWorld = (() => {
       cs_parttime:  { x: 46,  y: 78,  tx: 46,  ty: 78,  flipX: false, wait: 50,  pts: [[36, 80], [64, 84], [52, 96]], bubble: "", bTimer: 0 },
       qa_inspector: { x: 244, y: 138, tx: 244, ty: 138, flipX: false, wait: 55,  pts: [[234, 134], [268, 140], [248, 166]], bubble: "", bTimer: 0 },
       marketer:     { x: 44,  y: 154, tx: 44,  ty: 154, flipX: false, wait: 45,  pts: [[34, 154], [72, 156], [52, 176]], bubble: "", bTimer: 0 },
+      ops_lead:     { x: 144, y: 146, tx: 144, ty: 146, flipX: false, wait: 65,  pts: [[134, 144], [176, 148], [154, 164]], bubble: "", bTimer: 0 },
       courier:      { x: 332, y: 176, active: false, phase: 0, cooldown: 160, flipX: true },
     };
 
@@ -374,9 +375,11 @@ window.BizWorld = (() => {
     }
 
     function drawRoom(state, preview) {
-      const job = window.BizRpgEngine.getJobClass(state.hero.level);
-      const tier = Math.max(job.tier, state.hiredStaff.length >= 2 ? 2 : state.hiredStaff.length >= 1 ? 1 : 0);
-      const seas = window.BizRpgEngine.getSeasonInfo(Math.max(1, state.week + 1)).label;
+      const E = window.BizRpgEngine;
+      const job = E.getJobClass(state.hero.level);
+      const officeBonusTier = E.hasProject(state, "infra_office") ? 3 : E.hasProject(state, "ch_ownmall") ? 1 : 0;
+      const tier = Math.min(3, Math.max(job.tier, officeBonusTier, state.hiredStaff.length >= 2 ? 2 : state.hiredStaff.length >= 1 ? 1 : 0));
+      const seas = E.getSeasonInfo(Math.max(1, state.week + 1)).label;
 
       // 벽 & 바닥 타일 (Lv.1 자취방 -> Lv.2 공유오피스 -> Lv.3 단독스튜디오 -> Lv.4 펜트하우스 HQ)
       const wallCol = ["#292524", "#1E293B", "#131F38", "#1E143B"][tier];
@@ -440,8 +443,38 @@ window.BizWorld = (() => {
         }
       }
 
-      // 2) 대표 책상 (중앙) + 김 나는 커피
+      // 2) 대표 책상 (중앙) + 김 나는 커피 + 구축한 자동화 시스템 소품!
       drawDesk(132, 82, true, "#38BDF8", true);
+      // ERP 구축 완료 시 깜빡이는 서버랙 등장!
+      if (E.hasProject(state, "sys_erp")) {
+        pxRect(178, 66, 14, 24, "#0F172A");
+        pxRect(180, 68, 10, 19, "#1E293B");
+        pxRect(182, 70, 3, 2, (tick % 20 < 10) ? "#10B981" : "#38BDF8");
+        pxRect(186, 70, 2, 2, "#FACC15");
+        pxRect(182, 75, 6, 2, (tick % 30 < 15) ? "#38BDF8" : "#0EA5E9");
+        pxRect(182, 80, 6, 2, "#10B981");
+      }
+      // AI CS 챗봇 구축 시 CS 책상 위 시안 홀로그램 아이콘!
+      if (E.hasProject(state, "sys_csbot")) {
+        const bob = Math.sin(tick * 0.14) * 1.6;
+        pxRect(68, 64 + bob, 11, 9, "#0EA5E9");
+        pxRect(70, 66 + bob, 7, 5, "#E0F2FE");
+        pxRect(71, 68 + bob, 2, 2, "#0284C7");
+        pxRect(74, 68 + bob, 2, 2, "#0284C7");
+      }
+      // 2세대 Pro 신제품 출시 시 중앙 골드 전시대 등장!
+      if (E.hasProject(state, "prod_pro")) {
+        pxRect(102, 116, 16, 16, "#1E293B");
+        pxRect(104, 118, 12, 10, "#FACC15");
+        pxRect(107, 112 + Math.sin(tick * 0.1) * 1.2, 6, 7, "#F8FAFC");
+        pxRect(108, 114 + Math.sin(tick * 0.1) * 1.2, 4, 2, "#38BDF8");
+      }
+      // 자사몰+카본필터 구독몰 구축 시 필터 구독 코너 등장!
+      if (E.hasProject(state, "ch_ownmall")) {
+        pxRect(202, 128, 13, 18, "#064E3B");
+        pxRect(204, 130, 9, 5, "#34D399");
+        pxRect(204, 137, 9, 7, "#10B981");
+      }
 
       // 3) CFO 금고 & 정산 우체통 (우상단)
       pxRect(222, 66, 28, 22, "#1E293B");
@@ -460,11 +493,17 @@ window.BizWorld = (() => {
       ctx.strokeStyle = "#38BDF8";
       ctx.lineWidth = Math.max(1.2, view.dpr);
       ctx.strokeRect(wx(20), wy(144), 78 * view.s, 48 * view.s);
-      const flashOn = studioFlash > 0 || (state.hiredStaff.includes("marketer") && tick % 110 < 6);
+      const flashOn = studioFlash > 0 || ((state.hiredStaff.includes("marketer") || E.hasProject(state, "ch_live")) && tick % 95 < 6);
       if (studioFlash > 0) studioFlash -= 1;
       pxRect(25, 148, 9, 9, flashOn ? "#FFFFFF" : "#FEF08A");
       pxRect(84, 148, 9, 9, flashOn ? "#FFFFFF" : "#FEF08A");
       pxRect(54, 168, 9, 6, "#94A3B8");
+      if (E.hasProject(state, "ch_live")) {
+        // 라이브커머스 링라이트 삼각대!
+        pxRect(56, 148, 6, 14, "#334155");
+        pxRect(53, 142, 12, 10, "#38BDF8");
+        pxRect(55, 144, 8, 6, "#FFFFFF");
+      }
       if (flashOn) {
         pxRect(20, 144, 78, 48, "rgba(255, 255, 255, 0.34)");
       }
@@ -619,6 +658,15 @@ window.BizWorld = (() => {
           activeBubbles.push({ x: npcs.marketer.x + 6, y: npcs.marketer.y, text: npcs.marketer.bubble, bg: "#E0F2FE", fg: "#075985", border: "#0EA5E9" });
         }
       }
+      if (state.hiredStaff.includes("ops_lead")) {
+        const m = updateNpcPatrol(npcs.ops_lead, ["B2B 2건 동시 가동!", "운영 완벽 체크!", "매출 스케일업!"]);
+        drawList.push({ y: npcs.ops_lead.y, id: "ops_lead", x: npcs.ops_lead.x, step: m ? step : 0, flipX: npcs.ops_lead.flipX, breath });
+        if (tick % 60 === 0) spawnParticle(npcs.ops_lead.x + 6, npcs.ops_lead.y, "#A855F7", "spark", 2);
+        if (npcs.ops_lead.bTimer > 0) {
+          npcs.ops_lead.bTimer -= 1;
+          activeBubbles.push({ x: npcs.ops_lead.x + 6, y: npcs.ops_lead.y, text: npcs.ops_lead.bubble, bg: "#F3E8FF", fg: "#581C87", border: "#9333EA" });
+        }
+      }
 
       // 4) 택배 출고 기사 (재고나 판매가 있으면 창고에 들러 박스를 픽업해 출고!)
       const cr = npcs.courier;
@@ -755,16 +803,40 @@ window.BizWorld = (() => {
         if (p.life <= 0) particles.splice(i, 1);
       }
 
-      // 스테이션 초선명 한글 배지 + 주의/퀘스트 비콘
+      // 스테이션 초선명 한글 배지 + 주의/퀘스트/구축가능 비콘
+      const E = window.BizRpgEngine;
+      const canBuildNow = E.BUILD_PROJECTS.some((p) => !E.hasProject(state, p.id) && p.checkReq(state) && state.cash >= p.cost + 1_500_000);
       const nearSt = findNearestStation();
       for (const st of STATIONS) {
         let alertKind = null;
         if (st.id === "cfo" && ((preview && preview.cliffWeek) || state.cash < 0)) alertKind = "danger";
         else if (st.id === "warehouse" && ((state.stockInsp + state.stockUninsp === 0 && state.openPos.length === 0) || state.stockUninsp >= 50)) alertKind = "warn";
-        else if (st.id === "desk" && state.hero.statPoints > 0) alertKind = "star";
+        else if (st.id === "desk" && (state.hero.statPoints > 0 || canBuildNow)) alertKind = "star";
         else if (st.id === "cs" && state.csBacklog >= 12) alertKind = "danger";
         drawStationBadge(st, nearSt && nearSt.id === st.id, alertKind);
       }
+
+      // 우하단 실시간 1인 기업 성장 단계 & 월매출 페이스 배지
+      const stage = E.getCompanyStage(state);
+      const stTxt = `${stage.badge} · 월매출 ${Math.round(stage.monthlyRev / 10000).toLocaleString()}만`;
+      const stFont = Math.max(10, Math.round(9.5 * view.dpr));
+      ctx.font = `800 ${stFont}px 'Pretendard', 'Malgun Gothic', sans-serif`;
+      const stW = Math.ceil(ctx.measureText(stTxt).width + 14 * view.dpr);
+      const stH = Math.round(stFont + 8 * view.dpr);
+      const stX = view.cw - stW - Math.round(8 * view.dpr);
+      const stY = view.ch - stH - Math.round(8 * view.dpr);
+      ctx.fillStyle = "rgba(8, 14, 27, 0.88)";
+      roundRectPath(stX, stY, stW, stH, Math.round(6 * view.dpr));
+      ctx.fill();
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.65)";
+      ctx.lineWidth = Math.max(1.2, 1.1 * view.dpr);
+      ctx.stroke();
+      ctx.fillStyle = "#FEF08A";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(stTxt, stX + stW / 2, stY + stH / 2 + 0.5);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
 
       // 주인공 초선명 이름표
       const tag = `Lv.${state.hero.level} ${state.hero.name}`;
