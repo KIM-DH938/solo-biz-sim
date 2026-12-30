@@ -41,6 +41,12 @@ def main() -> None:
         initial_sidebar_state="auto",
     )
     st.markdown(WAR_ROOM_CSS, unsafe_allow_html=True)
+    st.link_button(
+        "🎮 새 풀스크린 모바일 도트 RPG 버전 바로 열기 (사장님 키우기 RPG)",
+        "https://kim-dh938.github.io/solo-biz-sim/",
+        type="primary",
+        use_container_width=True,
+    )
 
     controller = _get_controller()
     active_run_id = render_sidebar(controller)

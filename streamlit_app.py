@@ -1,11 +1,11 @@
-# Streamlit Community Cloud 배포용 루트 진입점 모듈 (v1.3.0)
+# Streamlit Community Cloud 배포용 루트 진입점 모듈 (v1.4.0)
 from __future__ import annotations
 
 import os
 import sys
 from pathlib import Path
 
-APP_RELEASE = "v1.3.0"
+APP_RELEASE = "v1.4.0"
 
 _SRC_DIR = str(Path(__file__).resolve().parent / "src")
 if _SRC_DIR not in sys.path:
