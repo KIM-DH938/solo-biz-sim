@@ -12,6 +12,11 @@
   let subTab = "tasks"; // tasks|quests, hero|staff
   let dialogues = [];
   let dlgIndex = 0;
+  let dlgTypeTimer = null;
+  let dlgFullText = "";
+  let dlgTyping = false;
+  let lastDlgSig = "";
+  let portraitAnimTick = 0;
 
   const $ = (id) => document.getElementById(id);
 
@@ -186,15 +191,49 @@
     if (activePanel) renderSheetContent(activePanel);
   }
 
-  function renderDialogue() {
+  function renderDialogue(instant = false, forceRestart = false) {
     if (!dialogues.length) return;
     const d = dialogues[dlgIndex % dialogues.length];
+    const sig = `${d.id}|${d.mood}|${d.text}`;
     const job = E.getJobClass(state.hero.level);
     $("dlgName").textContent = d.name;
     $("dlgRole").textContent = `· ${d.role}`;
-    $("dlgPager").textContent = `▶ ${(dlgIndex % dialogues.length) + 1}/${dialogues.length}`;
-    $("dlgText").textContent = d.text;
-    S.drawPortrait($("portraitCanvas"), d.id, d.mood, job.tier);
+    $("dlgPager").textContent = `▼ ${(dlgIndex % dialogues.length) + 1}/${dialogues.length}`;
+    dlgFullText = d.text;
+
+    if (!instant && !forceRestart && sig === lastDlgSig) return;
+    lastDlgSig = sig;
+
+    if (dlgTypeTimer) {
+      clearInterval(dlgTypeTimer);
+      dlgTypeTimer = null;
+    }
+
+    if (instant) {
+      dlgTyping = false;
+      $("dlgText").textContent = dlgFullText;
+      S.drawPortrait($("portraitCanvas"), d.id, d.mood, job.tier, { talking: false, blink: false });
+      return;
+    }
+
+    // GBA 포켓몬 스타일 타자기 대화 + 입 움직이는 초상화
+    dlgTyping = true;
+    let pos = 0;
+    $("dlgText").textContent = "";
+    dlgTypeTimer = setInterval(() => {
+      pos = Math.min(dlgFullText.length, pos + 2);
+      $("dlgText").textContent = dlgFullText.slice(0, pos);
+      portraitAnimTick += 1;
+      S.drawPortrait($("portraitCanvas"), d.id, d.mood, job.tier, {
+        talking: pos < dlgFullText.length && (portraitAnimTick % 2 === 0),
+        blink: false,
+      });
+      if (pos >= dlgFullText.length) {
+        clearInterval(dlgTypeTimer);
+        dlgTypeTimer = null;
+        dlgTyping = false;
+      }
+    }, 24);
   }
 
   function openSheet(panel, defaultSub = null) {
@@ -395,7 +434,15 @@
         b.onclick = () => { A.tap(); draft.supplierId = b.dataset.sup; draft.poQty = 0; refreshAll(); };
       });
       body.querySelectorAll("[data-poq]").forEach((b) => {
-        b.onclick = () => { A.tap(); draft.poQty = Number(b.dataset.poq); refreshAll(); };
+        b.onclick = () => {
+          A.tap();
+          draft.poQty = Number(b.dataset.poq);
+          if (draft.poQty > 0) {
+            world.walkToStation("warehouse", false);
+            world.setBubble(`${draft.poQty}개 발주!`, 90);
+          }
+          refreshAll();
+        };
       });
       body.querySelectorAll("[data-fac]").forEach((b) => {
         b.onclick = () => { A.coin(); draft.factoringAmount = Number(b.dataset.fac); refreshAll(); };
@@ -455,7 +502,8 @@
             if (E.allocateStat(state, b.dataset.up)) {
               A.coin();
               E.saveGame(state);
-              world.spawnFloater(`${b.dataset.up.toUpperCase()} UP!`, "#6EE7B7");
+              world.celebrate("coin");
+              world.spawnFloater(`${b.dataset.up.toUpperCase()} UP!`, "#6EE7B7", undefined, undefined, true);
               refreshAll();
             }
           };
@@ -591,14 +639,17 @@
 
     $("battleChoices").querySelectorAll("[data-bc]").forEach((btn) => {
       btn.onclick = () => {
+        W.stopBattleAnim();
         const res = E.resolveCrisisChoice(state, btn.dataset.bc);
         $("battleOverlay").classList.add("hidden");
         if (state.status === "BANKRUPT") {
           A.bankrupt();
+          world.celebrate("danger");
           openEndingModal();
         } else if (res) {
           A.coin();
-          world.spawnFloater("+55 XP!", "#FACC15");
+          world.celebrate(res.leveled.length ? "level" : "quest");
+          world.spawnFloater("+55 XP!", "#FACC15", undefined, undefined, true);
           if (res.leveled.length) A.levelUp();
           showResultCard({
             title: `⚔️ ${res.crisis.title} 대응 완료`,
@@ -755,9 +806,25 @@
     };
     $("dialogueBar").onclick = () => {
       A.blip();
+      if (dlgTyping) {
+        renderDialogue(true, true);
+        return;
+      }
       dlgIndex = (dlgIndex + 1) % Math.max(1, dialogues.length);
-      renderDialogue();
+      renderDialogue(false, true);
     };
+
+    // 대기 중 초상화 눈 깜빡임 생동감
+    setInterval(() => {
+      if (!state || dlgTyping || !dialogues.length) return;
+      const d = dialogues[dlgIndex % dialogues.length];
+      const job = E.getJobClass(state.hero.level);
+      S.drawPortrait($("portraitCanvas"), d.id, d.mood, job.tier, { talking: false, blink: true });
+      setTimeout(() => {
+        if (!state || dlgTyping || !dialogues.length) return;
+        S.drawPortrait($("portraitCanvas"), d.id, d.mood, job.tier, { talking: false, blink: false });
+      }, 140);
+    }, 3400);
     $("btnSoundToggle").onclick = () => {
       const m = A.toggleMute();
       $("btnSoundToggle").textContent = m ? "🔇" : "🔊";
@@ -789,14 +856,22 @@
         return;
       }
 
-      if (res.leveled.length) A.levelUp();
-      else if (res.questsCleared.length) A.quest();
-      else if (res.opProfitWeek > 0) A.coin();
-      else A.tap();
+      if (res.leveled.length) {
+        A.levelUp();
+        world.celebrate("level");
+      } else if (res.questsCleared.length) {
+        A.quest();
+        world.celebrate("quest");
+      } else if (res.opProfitWeek > 0) {
+        A.coin();
+        world.celebrate("coin");
+      } else {
+        A.tap();
+      }
 
-      world.spawnFloater(`+${res.xpGained} XP`, "#38BDF8");
-      if (res.revenueNetWeek > 0) world.spawnFloater(`+${fmtMan(res.revenueNetWeek)}`, "#FACC15", 170, 95);
-      if (res.leveled.length) world.spawnFloater("LEVEL UP!", "#6EE7B7", 140, 75);
+      world.spawnFloater(`+${res.xpGained} XP`, "#38BDF8", undefined, undefined, false);
+      if (res.revenueNetWeek > 0) world.spawnFloater(`+${fmtMan(res.revenueNetWeek)}`, "#FACC15", 168, 96, true);
+      if (res.leveled.length) world.spawnFloater("🌟 LEVEL UP!", "#6EE7B7", 150, 74, true);
 
       draft = makeDefaultDraft(state);
       refreshAll();

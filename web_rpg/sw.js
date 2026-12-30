@@ -1,5 +1,5 @@
 // 안드로이드 풀스크린 PWA 설치 및 최신 자산 네트워크 우선 캐시 서비스워커
-const CACHE_NAME = "solo-biz-rpg-v1";
+const CACHE_NAME = "solo-biz-rpg-v2";
 const ASSETS = [
   "./",
   "./index.html",
